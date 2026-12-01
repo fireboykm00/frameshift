@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Screen 03 — Recordings &amp; Evidence Vault | ClearView CCTV</title>
+<style>
+  :root {
+    --bg: #FFFFFF;
+    --surface: #F8FAFC;
+    --border: #E2E8F0;
+    --border-strong: #CBD5E1;
+    --ink: #0F172A;
+    --ink-2: #334155;
+    --muted: #64748B;
+    --accent: #1D4ED8;
+    --accent-soft: #EFF6FF;
+    --teal: #0F766E;
+    --teal-soft: #F0FDFA;
+    --danger: #DC2626;
+    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --font-display: 'Space Grotesk', 'Inter', -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--surface);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 14px;
+  }
+  .topbar {
+    height: 58px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .topbar-left { display: flex; align-items: center; gap: 12px; }
+  .brand {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-family: var(--font-display); font-weight: 700; font-size: 15px;
+    color: var(--ink); text-decoration: none;
+  }
+  .brand-mark {
+    width: 18px; height: 18px; border-radius: 4px; background: var(--accent);
+    display: inline-flex; align-items: center; justify-content: center;
+    color: #fff; font-size: 11px; font-weight: 700;
+  }
+  .nav-tabs {
+    display: inline-flex; background: var(--surface);
+    border: 1px solid var(--border); border-radius: 7px; padding: 3px; margin-left: 8px;
+  }
+  .nav-tab {
+    padding: 5px 12px; border-radius: 5px; text-decoration: none;
+    font-size: 13px; font-weight: 500; color: var(--muted);
+  }
+  .nav-tab.active {
+    background: var(--bg); color: var(--ink);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  }
+  .storage-meter {
+    display: flex; align-items: center; gap: 10px;
+    font-family: var(--font-mono); font-size: 12px; color: var(--muted);
+  }
+  .meter-bar {
+    width: 120px; height: 7px; background: var(--border); border-radius: 999px; overflow: hidden;
+  }
+  .meter-fill { width: 14%; height: 100%; background: var(--accent); }
+
+  .container {
+    max-width: 1280px;
+    margin: 0 auto;
+    padding: 24px 20px 48px;
+    display: grid;
+    gap: 24px;
+  }
+  .section-card {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .section-head {
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .section-head h2 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 16px;
+  }
+  .section-sub {
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+
+  /* Paired Zoom Snapshots Grid */
+  .snap-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    gap: 16px;
+    padding: 20px;
+  }
+  .snap-card {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .snap-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1px;
+    background: var(--border);
+  }
+  .snap-img {
+    background: #1E293B;
+    height: 132px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 8px;
+    color: #E2E8F0;
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+  .snap-meta {
+    padding: 12px 14px;
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .snap-meta-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .snap-id { font-family: var(--font-mono); font-size: 12.5px; font-weight: 600; }
+  .badge-teal {
+    font-family: var(--font-mono); font-size: 11px; color: var(--teal);
+    background: var(--teal-soft); border: 1px solid #99F6E4;
+    padding: 2px 7px; border-radius: 999px;
+  }
+  .snap-details {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .snap-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 6px;
+  }
+
+  /* Recordings Table */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    text-align: left;
+  }
+  th {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--muted);
+    background: var(--surface);
+    padding: 10px 20px;
+    border-bottom: 1px solid var(--border);
+  }
+  td {
+    padding: 13px 20px;
+    border-bottom: 1px solid var(--border);
+    font-size: 13.5px;
+    color: var(--ink-2);
+  }
+  tr:last-child td { border-bottom: 0; }
+  .mono { font-family: var(--font-mono); font-size: 12.5px; color: var(--ink); }
+  .btn-sm {
+    padding: 5px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    border: 1px solid var(--border-strong);
+    background: var(--bg);
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .btn-sm:hover { background: var(--surface); }
+  .btn-del { color: var(--danger); border-color: #FECACA; }
+</style>
+</head>
+<body>
+
+  <header class="topbar">
+    <div class="topbar-left">
+      <a class="brand" href="index.html"><span class="brand-mark">C</span>ClearView CCTV</a>
+      <nav class="nav-tabs">
+        <a class="nav-tab" href="01-live-workspace.html">Live Workspace</a>
+        <a class="nav-tab active" href="03-recordings-vault.html">Recordings Vault</a>
+      </nav>
+    </div>
+    <div class="storage-meter">
+      <span>Storage 1.4 GB / 10 GB</span>
+      <div class="meter-bar"><div class="meter-fill"></div></div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Section 1: Paired Zoom Evidence Snapshots -->
+    <section class="section-card">
+      <div class="section-head">
+        <div>
+          <h2>Paired Zoom Evidence Snapshots</h2>
+          <span class="section-sub">Every snapshot stores raw_crop.png + enhanced.png + meta.json together</span>
+        </div>
+      </div>
+
+      <div class="snap-grid">
+        <article class="snap-card">
+          <div class="snap-pair">
+            <div class="snap-img" style="filter:blur(0.7px);">
+              <span>RAW CROP (172&times;204)</span>
+              <span>Ground Truth</span>
+            </div>
+            <div class="snap-img" style="background:#263549;">
+              <span style="color:#93C5FD;">ENHANCED 4&times; (688&times;816)</span>
+              <span>MFSR · 6 frames</span>
+            </div>
+          </div>
+          <div class="snap-meta">
+            <div class="snap-meta-top">
+              <span class="snap-id">20261130_193418_412</span>
+              <span class="badge-teal">Zero AI Hallucination</span>
+            </div>
+            <div class="snap-details">Source: Android USB (/dev/video2) &middot; Gamma 1.15 &middot; CLAHE 2.0</div>
+            <div class="snap-actions">
+              <button class="btn-sm">Download Bundle (.zip)</button>
+              <button class="btn-sm">Inspect meta.json</button>
+              <button class="btn-sm btn-del">Delete</button>
+            </div>
+          </div>
+        </article>
+
+        <article class="snap-card">
+          <div class="snap-pair">
+            <div class="snap-img" style="filter:blur(0.7px);">
+              <span>RAW CROP (140&times;96)</span>
+              <span>Ground Truth</span>
+            </div>
+            <div class="snap-img" style="background:#263549;">
+              <span style="color:#93C5FD;">ENHANCED 4&times; (560&times;384)</span>
+              <span>MFSR · 8 frames</span>
+            </div>
+          </div>
+          <div class="snap-meta">
+            <div class="snap-meta-top">
+              <span class="snap-id">20261130_192905_108</span>
+              <span class="badge-teal">Zero AI Hallucination</span>
+            </div>
+            <div class="snap-details">Source: Synthetic Night Demo &middot; Plate ROI &middot; Denoise 0.40</div>
+            <div class="snap-actions">
+              <button class="btn-sm">Download Bundle (.zip)</button>
+              <button class="btn-sm">Inspect meta.json</button>
+              <button class="btn-sm btn-del">Delete</button>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- Section 2: Rolling 5-Minute Enhanced Recordings -->
+    <section class="section-card">
+      <div class="section-head">
+        <div>
+          <h2>Rolling Enhanced Recordings (5-Minute MP4 Segments)</h2>
+          <span class="section-sub">Auto-rotates oldest segments when storage exceeds 10 GB</span>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Segment File</th>
+            <th>Source</th>
+            <th>Duration</th>
+            <th>Size</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="mono">cam_20261130_193200.mp4</td>
+            <td>Android USB (/dev/video2)</td>
+            <td class="mono">05:00</td>
+            <td class="mono">42.8 MB</td>
+            <td>
+              <button class="btn-sm">Play</button>
+              <button class="btn-sm">Download</button>
+              <button class="btn-sm btn-del">Delete</button>
+            </td>
+          </tr>
+          <tr>
+            <td class="mono">cam_20261130_192700.mp4</td>
+            <td>Android USB (/dev/video2)</td>
+            <td class="mono">05:00</td>
+            <td class="mono">41.3 MB</td>
+            <td>
+              <button class="btn-sm">Play</button>
+              <button class="btn-sm">Download</button>
+              <button class="btn-sm btn-del">Delete</button>
+            </td>
+          </tr>
+          <tr>
+            <td class="mono">cam_20261130_192200.mp4</td>
+            <td>Synthetic Night Demo</td>
+            <td class="mono">05:00</td>
+            <td class="mono">36.1 MB</td>
+            <td>
+              <button class="btn-sm">Play</button>
+              <button class="btn-sm">Download</button>
+              <button class="btn-sm btn-del">Delete</button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+
+</body>
+</html>

@@ -1,0 +1,133 @@
+# 03 — API & WebSocket Contract (FastAPI ↔ Vite React)
+
+Base URL in development: `http://localhost:8000` (CORS enabled for `http://localhost:5173`).
+
+## 1. Source Management Endpoints
+
+### `GET /api/sources/devices`
+Enumerates available local V4L2/USB cameras (`/dev/video0..9`) and uploaded video files in `storage/uploads/`.
+```json
+{
+  "cameras": [
+    { "id": "/dev/video0", "label": "Integrated Webcam (0)" },
+    { "id": "/dev/video2", "label": "Android USB Camera (scrcpy v4l2)" }
+  ],
+  "uploaded_files": ["street_night_demo.mp4"],
+  "onnx_model_available": false
+}
+```
+
+### `POST /api/sources/connect`
+Switches the active `SourceManager` input seamlessly without restarting the server.
+```json
+// Request body — one of 4 source_type values:
+{
+  "source_type": "usb" | "ip" | "file" | "synthetic",
+  "target": "/dev/video2",          // device path, rtsp:// or http:// URL, filename, or "" for synthetic
+  "loop_file": true                 // only used when source_type == "file"
+}
+```
+Response (`200 OK`):
+```json
+{
+  "status": "connected",
+  "source_type": "usb",
+  "target": "/dev/video2",
+  "resolution": [1280, 720],
+  "fps": 30.0
+}
+```
+
+### `POST /api/sources/upload`
+`multipart/form-data` upload of a `.mp4`, `.mkv`, `.avi`, or `.mov` file into `storage/uploads/`. Returns `{ "filename": "...", "size_bytes": 12345678 }`.
+
+### `POST /api/sources/playback` *(when `source_type == "file"`)*
+Controls demo footage review: `{ "action": "pause" | "resume" | "seek", "timestamp_sec": 12.5 }`.
+
+---
+
+## 2. Live Stream & Tier-1 Filter Controls
+
+### `GET /api/stream/live`
+Returns `multipart/x-mixed-replace; boundary=frame` MJPEG stream of the Tier-1 enhanced full frame (JPEG quality `82`). Add `?raw=true` to inspect the unprocessed feed for comparison.
+
+### `GET /api/filters` & `PATCH /api/filters`
+Reads or updates live Tier-1 parameters immediately (applies on the very next frame).
+```json
+{
+  "denoise_strength": 0.35,   // 0.0 .. 1.0
+  "gamma": 1.15,              // 0.5 .. 2.2
+  "clahe_clip": 2.0,          // 0.0 .. 4.0
+  "sharpen": 0.25,            // 0.0 .. 1.0
+  "auto_white_balance": false,
+  "bypass_all": false         // instant raw vs enhanced toggle for full stream
+}
+```
+
+### `GET /api/health`
+Returns live telemetry polled every 2 seconds by the top status bar (or pushed via `/ws/telemetry`):
+```json
+{
+  "connected": true,
+  "source_type": "synthetic",
+  "source_label": "Synthetic Night Demo",
+  "input_fps": 30.0,
+  "processed_fps": 29.4,
+  "tier1_ms": 8.2,
+  "recording": false,
+  "active_segment": null,
+  "buffer_frames": 8,
+  "onnx_ready": false
+}
+```
+
+---
+
+## 3. Tier-2 Zoom & Enhance Endpoints
+
+### `POST /api/zoom/enhance`
+Processes a user-drawn zoom box from the raw 8-frame ring buffer.
+```json
+// Request (normalized 0.0 .. 1.0 coordinates relative to video frame)
+{
+  "x": 0.42,
+  "y": 0.28,
+  "w": 0.14,
+  "h": 0.18,
+  "scale": 4,                 // 2 | 3 | 4
+  "mode": "mfsr",             // "mfsr" (default pure algo) | "mfsr_ai" (if ONNX ready)
+  "frames_to_fuse": 6         // 1 .. 8
+}
+```
+Response (`200 OK`):
+```json
+{
+  "raw_crop_b64": "data:image/png;base64,...",
+  "enhanced_crop_b64": "data:image/png;base64,...",
+  "source_box_px": [537, 201, 179, 130],
+  "output_size_px": [716, 520],
+  "frames_aligned": 6,
+  "mode_used": "mfsr",
+  "ai_hallucination_warning": false,
+  "processing_ms": 44.6
+}
+```
+
+### `WebSocket /ws/zoom` *(Optional Live Zoom Tracking)*
+When the user turns on "Live Zoom Lock", the frontend sends the ROI JSON once; the server pushes updated `{ raw_crop_b64, enhanced_crop_b64, processing_ms, frames_aligned }` frames at 4–8 FPS while the box is active, and stops immediately when the user clears the zoom box.
+
+---
+
+## 4. Storage, Recording & Evidence Vault Endpoints
+
+### `POST /api/recording/start` & `POST /api/recording/stop`
+Starts or stops the FFmpeg 5-minute rolling MP4 recorder on the Tier-1 enhanced stream.
+
+### `POST /api/snapshots/save`
+Saves the current Tier-2 zoom result as a paired forensic evidence bundle on disk (`storage/snapshots/<timestamp_id>/`). Accepts the last ROI params + optional `note` string. Returns the created snapshot metadata record.
+
+### `GET /api/vault/recordings` & `GET /api/vault/snapshots`
+Lists saved MP4 segments and paired zoom snapshot bundles sorted newest-first, with direct static download/preview URLs under `/storage/recordings/...` and `/storage/snapshots/...`.
+
+### `DELETE /api/vault/recordings/{id}` & `DELETE /api/vault/snapshots/{id}`
+Deletes a recording segment or snapshot bundle cleanly from disk.

@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Screen 01 — Live Workspace | ClearView CCTV</title>
+<style>
+  :root {
+    --bg: #FFFFFF;
+    --surface: #F8FAFC;
+    --border: #E2E8F0;
+    --border-strong: #CBD5E1;
+    --ink: #0F172A;
+    --ink-2: #334155;
+    --muted: #64748B;
+    --accent: #1D4ED8;
+    --accent-hover: #1E40AF;
+    --accent-soft: #EFF6FF;
+    --teal: #0F766E;
+    --teal-soft: #F0FDFA;
+    --danger: #DC2626;
+    --danger-soft: #FEF2F2;
+    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --font-display: 'Space Grotesk', 'Inter', -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--surface);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Top Navigation Bar */
+  .topbar {
+    height: 58px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .topbar-left, .topbar-center, .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 15px;
+    color: var(--ink);
+    text-decoration: none;
+    letter-spacing: -0.02em;
+  }
+  .brand-mark {
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    background: var(--accent);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .nav-tabs {
+    display: inline-flex;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 3px;
+    margin-left: 8px;
+  }
+  .nav-tab {
+    padding: 5px 12px;
+    border-radius: 5px;
+    text-decoration: none;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--muted);
+  }
+  .nav-tab.active {
+    background: var(--bg);
+    color: var(--ink);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  }
+  .source-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 11px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    font-size: 12.5px;
+    color: var(--ink-2);
+  }
+  .live-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #16A34A;
+  }
+  .telemetry {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 13px;
+    border-radius: 7px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    border: 1px solid var(--border-strong);
+    background: var(--bg);
+    color: var(--ink);
+    text-decoration: none;
+  }
+  .btn:hover { background: var(--surface); }
+  .btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #FFFFFF;
+  }
+  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-record {
+    background: var(--danger-soft);
+    border-color: #FCA5A5;
+    color: var(--danger);
+    font-weight: 600;
+  }
+  .rec-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--danger);
+  }
+
+  /* Main Two-Column Workspace */
+  .workspace {
+    flex: 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 370px;
+    gap: 16px;
+    padding: 16px 20px 20px;
+    max-width: 1600px;
+    width: 100%;
+    margin: 0 auto;
+  }
+
+  /* Left: Live Video Stage */
+  .stage-card {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .stage-header {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .stage-title {
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 14.5px;
+  }
+  .stage-hint {
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .stage-canvas-wrap {
+    position: relative;
+    background: #1E293B;
+    aspect-ratio: 16 / 9;
+    width: 100%;
+    overflow: hidden;
+    user-select: none;
+    cursor: crosshair;
+  }
+  .stage-svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  .roi-box {
+    position: absolute;
+    left: 44%;
+    top: 26%;
+    width: 18%;
+    height: 38%;
+    border: 2px solid #3B82F6;
+    background: rgba(59, 130, 246, 0.14);
+    box-shadow: 0 0 0 1px rgba(255,255,255,0.6) inset;
+  }
+  .roi-label {
+    position: absolute;
+    top: -24px;
+    left: -2px;
+    background: var(--accent);
+    color: #fff;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 4px 4px 0 0;
+    white-space: nowrap;
+  }
+  .roi-handle {
+    position: absolute;
+    width: 8px;
+    height: 8px;
+    background: #FFFFFF;
+    border: 2px solid var(--accent);
+  }
+  .roi-handle.tl { top: -5px; left: -5px; }
+  .roi-handle.tr { top: -5px; right: -5px; }
+  .roi-handle.bl { bottom: -5px; left: -5px; }
+  .roi-handle.br { bottom: -5px; right: -5px; }
+
+  .stage-footer {
+    padding: 10px 16px;
+    border-top: 1px solid var(--border);
+    background: var(--bg);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .mono-chip {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--ink-2);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 3px 8px;
+    border-radius: 5px;
+  }
+
+  /* Right: Zoom Inspector + Controls Rail */
+  .rail {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .panel {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+  }
+  .panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+  .panel-title {
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 14.5px;
+    margin: 0;
+  }
+  .badge-teal {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--teal);
+    background: var(--teal-soft);
+    border: 1px solid #99F6E4;
+    padding: 2px 8px;
+    border-radius: 999px;
+  }
+
+  /* Zoom Comparison Grid */
+  .zoom-compare {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .zoom-tile {
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    overflow: hidden;
+    background: #0F172A;
+  }
+  .zoom-tile-label {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 4px 8px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--ink-2);
+    display: flex;
+    justify-content: space-between;
+  }
+  .zoom-tile-label.enhanced {
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .zoom-preview {
+    height: 128px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .scale-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .pill-group {
+    display: inline-flex;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .pill-btn {
+    border: 0;
+    background: var(--bg);
+    padding: 5px 10px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--ink-2);
+    cursor: pointer;
+    border-right: 1px solid var(--border);
+  }
+  .pill-btn:last-child { border-right: 0; }
+  .pill-btn.active {
+    background: var(--accent);
+    color: #FFFFFF;
+  }
+
+  /* Sliders */
+  .slider-group {
+    margin-bottom: 14px;
+  }
+  .slider-group:last-of-type { margin-bottom: 10px; }
+  .slider-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+    font-size: 13px;
+  }
+  .slider-label { font-weight: 500; color: var(--ink); }
+  .slider-val {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--accent);
+  }
+  input[type="range"] {
+    width: 100%;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 0;
+    border-top: 1px solid var(--border);
+    font-size: 13px;
+  }
+  .toggle-sub {
+    display: block;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .switch {
+    position: relative;
+    width: 36px;
+    height: 20px;
+    background: #CBD5E1;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background 0.15s;
+    flex-shrink: 0;
+  }
+  .switch.on { background: var(--accent); }
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #FFFFFF;
+    transition: transform 0.15s;
+  }
+  .switch.on::after { transform: translateX(16px); }
+
+  .action-bar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-top: 4px;
+  }
+
+  @media (max-width: 1040px) {
+    .workspace { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+  <header class="topbar">
+    <div class="topbar-left">
+      <a class="brand" href="index.html"><span class="brand-mark">C</span>ClearView CCTV</a>
+      <nav class="nav-tabs">
+        <a class="nav-tab active" href="01-live-workspace.html">Live Workspace</a>
+        <a class="nav-tab" href="03-recordings-vault.html">Recordings Vault</a>
+      </nav>
+    </div>
+
+    <div class="topbar-center">
+      <span class="source-pill"><span class="live-dot"></span>Android USB &middot; /dev/video2 (1280&times;720)</span>
+      <span class="telemetry">29.4 FPS &middot; Tier-1 8.2 ms</span>
+    </div>
+
+    <div class="topbar-right">
+      <a class="btn" href="02-source-connector.html">Switch Source</a>
+      <button class="btn btn-record" id="recBtn"><span class="rec-dot"></span>Recording 01:42</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Left: Live Tier-1 Stream with Interactive Zoom Box -->
+    <section class="stage-card">
+      <div class="stage-header">
+        <div>
+          <div class="stage-title">Live Enhanced Stream (Tier 1: Denoise &rarr; Gamma &rarr; LAB CLAHE)</div>
+          <div class="stage-hint">Drag anywhere on the video frame to inspect and upscale a Region of Interest</div>
+        </div>
+        <button class="btn" id="bypassBtn">Showing: Enhanced</button>
+      </div>
+
+      <div class="stage-canvas-wrap" id="stageWrap">
+        <!-- Illustrative CCTV Street Scene SVG -->
+        <svg class="stage-svg" viewBox="0 0 960 540" preserveAspectRatio="xMidYMid slice">
+          <defs>
+            <linearGradient id="streetBg" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#1E293B"/>
+              <stop offset="55%" stop-color="#334155"/>
+              <stop offset="100%" stop-color="#475569"/>
+            </linearGradient>
+          </defs>
+          <rect width="960" height="540" fill="url(#streetBg)"/>
+          <!-- Architectural facades -->
+          <rect x="0" y="30" width="270" height="280" fill="#273449"/>
+          <rect x="290" y="15" width="380" height="295" fill="#2C3B52"/>
+          <rect x="690" y="45" width="270" height="265" fill="#243144"/>
+          <!-- Sidewalk & Road -->
+          <polygon points="0,310 960,310 960,360 0,360" fill="#64748B"/>
+          <polygon points="0,360 960,360 960,540 0,540" fill="#334155"/>
+          <line x1="80" y1="445" x2="240" y2="445" stroke="#94A3B8" stroke-width="4" stroke-dasharray="36 28"/>
+          <line x1="340" y1="445" x2="560" y2="445" stroke="#94A3B8" stroke-width="4" stroke-dasharray="36 28"/>
+          <line x1="650" y1="445" x2="880" y2="445" stroke="#94A3B8" stroke-width="4" stroke-dasharray="36 28"/>
+          <!-- Subject Pedestrian inside ROI -->
+          <g transform="translate(495, 192)">
+            <circle cx="0" cy="0" r="16" fill="#CBD5E1"/>
+            <path d="M-20,22 C-20,16 20,16 20,22 L24,86 L-18,86 Z" fill="#1E293B" stroke="#94A3B8" stroke-width="1.5"/>
+            <line x1="-8" y1="86" x2="-18" y2="152" stroke="#0F172A" stroke-width="11" stroke-linecap="round"/>
+            <line x1="10" y1="86" x2="22" y2="150" stroke="#0F172A" stroke-width="11" stroke-linecap="round"/>
+          </g>
+          <!-- Timestamp overlay -->
+          <text x="18" y="32" font-family="JetBrains Mono, monospace" font-size="14" fill="#E2E8F0">CAM-01 · 2026-11-30 19:34:18 · TIER-1 ENHANCED</text>
+        </svg>
+
+        <!-- Active Zoom Box Overlay -->
+        <div class="roi-box" id="roiBox">
+          <div class="roi-label">ROI 172&times;204 px &rarr; 4&times;</div>
+          <span class="roi-handle tl"></span>
+          <span class="roi-handle tr"></span>
+          <span class="roi-handle bl"></span>
+          <span class="roi-handle br"></span>
+        </div>
+      </div>
+
+      <div class="stage-footer">
+        <div>Buffer: <strong>8 / 8 raw frames</strong> ready for Multi-Frame alignment</div>
+        <div style="display:flex; gap:8px;">
+          <span class="mono-chip">ROI: x=0.44 y=0.26 w=0.18 h=0.38</span>
+          <span class="mono-chip">Segment: cam_20261130_193200.mp4</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right: Tier-2 Zoom Inspector + 3 Core Sliders -->
+    <aside class="rail">
+      <!-- Tier-2 Zoom Panel -->
+      <section class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Tier-2 Zoom &amp; Enhance</h2>
+          <span class="badge-teal">MFSR · 6 frames · 44 ms</span>
+        </div>
+
+        <div class="zoom-compare">
+          <div class="zoom-tile">
+            <div class="zoom-tile-label"><span>Raw Crop</span><span>1&times;</span></div>
+            <div class="zoom-preview" style="background:#1E293B; filter:blur(1.4px) contrast(0.85);">
+              <svg width="88" height="110" viewBox="0 0 88 110">
+                <circle cx="44" cy="24" r="14" fill="#94A3B8"/>
+                <rect x="26" y="42" width="36" height="54" rx="6" fill="#334155"/>
+              </svg>
+            </div>
+          </div>
+          <div class="zoom-tile">
+            <div class="zoom-tile-label enhanced"><span>MFSR Enhanced</span><span>4&times;</span></div>
+            <div class="zoom-preview" style="background:#263549;">
+              <svg width="88" height="110" viewBox="0 0 88 110">
+                <circle cx="44" cy="24" r="14" fill="#E2E8F0" stroke="#94A3B8" stroke-width="1"/>
+                <rect x="26" y="42" width="36" height="54" rx="6" fill="#1E293B" stroke="#CBD5E1" stroke-width="1.5"/>
+                <line x1="44" y1="42" x2="44" y2="96" stroke="#64748B" stroke-width="1.5"/>
+              </svg>
+            </div>
+          </div>
+        </div>
+
+        <div class="scale-row">
+          <span style="font-size:12.5px; color:var(--muted);">Zoom Factor</span>
+          <div class="pill-group">
+            <button class="pill-btn">2&times;</button>
+            <button class="pill-btn">3&times;</button>
+            <button class="pill-btn active">4&times;</button>
+          </div>
+        </div>
+
+        <div class="action-bar">
+          <button class="btn">Re-Lock Frame</button>
+          <button class="btn btn-primary" id="saveSnapBtn">Save Snapshot</button>
+        </div>
+      </section>
+
+      <!-- Tier-1 Core Sliders -->
+      <section class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Enhancement Controls</h2>
+          <button class="btn" style="padding:4px 9px; font-size:12px;" id="resetBtn">Reset</button>
+        </div>
+
+        <div class="slider-group">
+          <div class="slider-head">
+            <span class="slider-label">1. Noise Reduction</span>
+            <span class="slider-val" id="valDenoise">0.35</span>
+          </div>
+          <input type="range" id="slDenoise" min="0" max="1" step="0.05" value="0.35">
+        </div>
+
+        <div class="slider-group">
+          <div class="slider-head">
+            <span class="slider-label">2. Brightness / Gamma</span>
+            <span class="slider-val" id="valGamma">1.15</span>
+          </div>
+          <input type="range" id="slGamma" min="0.5" max="2.2" step="0.05" value="1.15">
+        </div>
+
+        <div class="slider-group">
+          <div class="slider-head">
+            <span class="slider-label">3. Local Contrast (CLAHE)</span>
+            <span class="slider-val" id="valClahe">2.0</span>
+          </div>
+          <input type="range" id="slClahe" min="0" max="4" step="0.1" value="2.0">
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <strong>Live Zoom Tracking</strong>
+            <span class="toggle-sub">Continuously re-enhance active ROI box (4–6 FPS)</span>
+          </div>
+          <div class="switch on" onclick="this.classList.toggle('on')"></div>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <strong>Optional ONNX AI Upscaler</strong>
+            <span class="toggle-sub">Off by default &middot; Pure MFSR algorithms active</span>
+          </div>
+          <div class="switch" onclick="this.classList.toggle('on')"></div>
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <script>
+    const bind = (id, out) => {
+      const el = document.getElementById(id), target = document.getElementById(out);
+      el.addEventListener('input', () => target.textContent = el.value);
+    };
+    bind('slDenoise', 'valDenoise');
+    bind('slGamma', 'valGamma');
+    bind('slClahe', 'valClahe');
+
+    document.getElementById('bypassBtn').addEventListener('click', function () {
+      const raw = this.dataset.raw === '1';
+      this.dataset.raw = raw ? '0' : '1';
+      this.textContent = raw ? 'Showing: Enhanced' : 'Showing: Raw Feed';
+    });
+    document.getElementById('saveSnapBtn').addEventListener('click', function () {
+      this.textContent = 'Saved Bundle ✓';
+      setTimeout(() => this.textContent = 'Save Snapshot', 1500);
+    });
+  </script>
+</body>
+</html>

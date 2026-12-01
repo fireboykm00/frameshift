@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Screen 02 — Source Connector | ClearView CCTV</title>
+<style>
+  :root {
+    --bg: #FFFFFF;
+    --surface: #F8FAFC;
+    --border: #E2E8F0;
+    --border-strong: #CBD5E1;
+    --ink: #0F172A;
+    --ink-2: #334155;
+    --muted: #64748B;
+    --accent: #1D4ED8;
+    --accent-hover: #1E40AF;
+    --accent-soft: #EFF6FF;
+    --teal: #0F766E;
+    --teal-soft: #F0FDFA;
+    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --font-display: 'Space Grotesk', 'Inter', -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: #F1F5F9;
+    color: var(--ink);
+    font-family: var(--font-sans);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+  .modal {
+    width: 100%;
+    max-width: 680px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: 0 20px 45px rgba(15, 23, 42, 0.08);
+    overflow: hidden;
+  }
+  .modal-header {
+    padding: 20px 24px 16px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+  }
+  .modal-header h1 {
+    margin: 0 0 4px;
+    font-family: var(--font-display);
+    font-size: 20px;
+    letter-spacing: -0.02em;
+  }
+  .modal-header p {
+    margin: 0;
+    font-size: 13.5px;
+    color: var(--muted);
+  }
+  .close-link {
+    text-decoration: none;
+    color: var(--muted);
+    font-size: 13px;
+    padding: 5px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+  }
+  .close-link:hover { color: var(--ink); background: var(--surface); }
+
+  /* 4 Source Tabs */
+  .tabs {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .tab {
+    border: 0;
+    background: transparent;
+    padding: 13px 10px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--muted);
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+  }
+  .tab.active {
+    background: var(--bg);
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+    font-weight: 600;
+  }
+
+  .pane {
+    display: none;
+    padding: 22px 24px;
+  }
+  .pane.active { display: block; }
+
+  label.field-label {
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+    margin-bottom: 8px;
+    color: var(--ink);
+  }
+  .device-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 18px;
+  }
+  .device-option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .device-option.selected {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .device-name { font-weight: 600; font-size: 13.5px; }
+  .device-path { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+  .pill-tag {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--teal-soft);
+    color: var(--teal);
+    border: 1px solid #99F6E4;
+  }
+
+  input[type="text"] {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: 7px;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    margin-bottom: 14px;
+  }
+  .hint-box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+    font-size: 12.5px;
+    color: var(--ink-2);
+  }
+  .hint-box code {
+    display: block;
+    margin-top: 6px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--ink);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    padding: 8px 10px;
+    border-radius: 6px;
+    overflow-x: auto;
+  }
+
+  .dropzone {
+    border: 1.5px dashed var(--border-strong);
+    border-radius: 10px;
+    padding: 28px 20px;
+    text-align: center;
+    background: var(--surface);
+    margin-bottom: 14px;
+  }
+  .dropzone strong { display: block; margin-bottom: 4px; font-size: 14px; }
+  .dropzone span { font-size: 12.5px; color: var(--muted); }
+
+  .modal-footer {
+    padding: 14px 24px;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .btn {
+    padding: 8px 15px;
+    border-radius: 7px;
+    font-size: 13.5px;
+    font-weight: 500;
+    cursor: pointer;
+    border: 1px solid var(--border-strong);
+    background: var(--bg);
+    color: var(--ink);
+    text-decoration: none;
+  }
+  .btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #FFFFFF;
+  }
+  .btn-primary:hover { background: var(--accent-hover); }
+</style>
+</head>
+<body>
+
+  <div class="modal">
+    <div class="modal-header">
+      <div>
+        <h1>Connect Video Source</h1>
+        <p>Select a live Android/USB camera, IP/RTSP stream, video file, or offline demo feed.</p>
+      </div>
+      <a class="close-link" href="01-live-workspace.html">&larr; Back to Live</a>
+    </div>
+
+    <div class="tabs">
+      <button class="tab active" data-pane="usb">USB / Android</button>
+      <button class="tab" data-pane="ip">IP / RTSP</button>
+      <button class="tab" data-pane="file">Video File</button>
+      <button class="tab" data-pane="demo">Demo Mode</button>
+    </div>
+
+    <!-- Tab 1: USB / Android V4L2 -->
+    <div class="pane active" id="pane-usb">
+      <label class="field-label">Detected Local &amp; Virtual Cameras</label>
+      <div class="device-list">
+        <div class="device-option selected">
+          <div>
+            <div class="device-name">Android USB Camera (scrcpy v4l2)</div>
+            <div class="device-path">/dev/video2 &middot; 1280&times;720 @ 30 FPS</div>
+          </div>
+          <span class="pill-tag">Recommended Demo</span>
+        </div>
+        <div class="device-option">
+          <div>
+            <div class="device-name">Integrated Laptop Webcam</div>
+            <div class="device-path">/dev/video0 &middot; 1280&times;720 @ 30 FPS</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hint-box">
+        <strong>Android USB Quick Command (Arch Linux):</strong>
+        <code>scrcpy --video-source=camera --camera-facing=back --camera-size=1280x720 --no-audio --no-window --v4l2-sink=/dev/video2</code>
+      </div>
+    </div>
+
+    <!-- Tab 2: IP / RTSP -->
+    <div class="pane" id="pane-ip">
+      <label class="field-label" for="streamUrl">RTSP or HTTP MJPEG Stream URL</label>
+      <input type="text" id="streamUrl" value="http://192.168.1.42:8080/video" placeholder="rtsp://user:pass@192.168.1.10:554/stream1">
+      <div class="hint-box">
+        <strong>Supported Network Sources:</strong>
+        <ul style="margin:6px 0 0; padding-left:18px;">
+          <li>Android <strong>IP Webcam</strong> app over Wi-Fi: <code>http://&lt;phone-ip&gt;:8080/video</code></li>
+          <li>Standard CCTV / NVR camera: <code>rtsp://user:pass@&lt;ip&gt;:554/h264Preview_01_main</code></li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- Tab 3: Video File -->
+    <div class="pane" id="pane-file">
+      <div class="dropzone">
+        <strong>Drop CCTV footage (.mp4, .mkv, .avi) or click to browse</strong>
+        <span>Processed frame-by-frame in real time with pause, scrub, and loop controls</span>
+      </div>
+      <label class="field-label">Previously Uploaded Clips</label>
+      <div class="device-list">
+        <div class="device-option selected">
+          <div>
+            <div class="device-name">street_night_demo.mp4</div>
+            <div class="device-path">1280&times;720 &middot; 02:14 &middot; 18.4 MB</div>
+          </div>
+          <span class="pill-tag">Loop Enabled</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 4: Synthetic Demo -->
+    <div class="pane" id="pane-demo">
+      <div class="hint-box" style="margin-bottom: 14px;">
+        <strong>Zero-Camera Synthetic Night CCTV Generator</strong>
+        <p style="margin:6px 0 0;">Generates a live 1280&times;720 30 FPS simulated dark-alley stream with moving license plates (<code>RAD-492K</code>), silhouettes, uneven streetlamp shadows, and sensor noise so you can test Denoise, Gamma, CLAHE, and 4&times; Multi-Frame Zoom with no hardware attached.</p>
+      </div>
+    </div>
+
+    <div class="modal-footer">
+      <span style="font-size:12.5px; color:var(--muted);">Switching source automatically resets the 8-frame ring buffer.</span>
+      <div style="display:flex; gap:8px;">
+        <a class="btn" href="01-live-workspace.html">Cancel</a>
+        <a class="btn btn-primary" href="01-live-workspace.html">Connect Source</a>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tabs = document.querySelectorAll('.tab');
+    const panes = document.querySelectorAll('.pane');
+    tabs.forEach(t => t.addEventListener('click', () => {
+      tabs.forEach(x => x.classList.remove('active'));
+      panes.forEach(p => p.classList.remove('active'));
+      t.classList.add('active');
+      document.getElementById('pane-' + t.dataset.pane).classList.add('active');
+    }));
+  </script>
+</body>
+</html>

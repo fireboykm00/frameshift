@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClearView CCTV — UI Reference Screens &amp; Design Tokens</title>
+<style>
+  :root {
+    --bg: #FFFFFF;
+    --surface: #F8FAFC;
+    --border: #E2E8F0;
+    --border-strong: #CBD5E1;
+    --ink: #0F172A;
+    --ink-2: #334155;
+    --muted: #64748B;
+    --accent: #1D4ED8;
+    --accent-hover: #1E40AF;
+    --accent-soft: #EFF6FF;
+    --teal: #0F766E;
+    --teal-soft: #F0FDFA;
+    --danger: #DC2626;
+    --danger-soft: #FEF2F2;
+    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --font-display: 'Space Grotesk', 'Inter', -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 48px clamp(20px, 6vw, 72px) 72px;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    line-height: 1.6;
+  }
+  header {
+    max-width: 960px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 24px;
+    margin-bottom: 36px;
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 15px;
+    letter-spacing: -0.01em;
+    color: var(--accent);
+    margin-bottom: 12px;
+  }
+  .brand-dot {
+    width: 10px;
+    height: 10px;
+    background: var(--accent);
+    border-radius: 2px;
+  }
+  h1 {
+    margin: 0 0 10px;
+    font-family: var(--font-display);
+    font-size: clamp(28px, 3.4vw, 38px);
+    letter-spacing: -0.025em;
+    line-height: 1.15;
+  }
+  p.lead {
+    margin: 0;
+    color: var(--ink-2);
+    max-width: 68ch;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 20px;
+    max-width: 1080px;
+    margin-bottom: 48px;
+  }
+  .card {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 22px;
+    background: var(--bg);
+    text-decoration: none;
+    color: inherit;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  .card:hover {
+    border-color: var(--accent);
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.06);
+  }
+  .screen-num {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--accent);
+    margin-bottom: 8px;
+  }
+  .card h2 {
+    margin: 0 0 8px;
+    font-family: var(--font-display);
+    font-size: 20px;
+    letter-spacing: -0.015em;
+  }
+  .card p {
+    margin: 0 0 18px;
+    font-size: 14.5px;
+    color: var(--ink-2);
+    flex: 1;
+  }
+  .cta {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--accent);
+  }
+  .tokens-section {
+    max-width: 1080px;
+    border-top: 1px solid var(--border);
+    padding-top: 32px;
+  }
+  .tokens-section h2 {
+    font-family: var(--font-display);
+    font-size: 22px;
+    margin: 0 0 16px;
+  }
+  .swatches {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    gap: 14px;
+    margin-bottom: 24px;
+  }
+  .swatch {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    font-size: 13px;
+  }
+  .swatch-color { height: 48px; border-bottom: 1px solid var(--border); }
+  .swatch-meta { padding: 10px 12px; }
+  .swatch-name { font-weight: 600; display: block; }
+  .swatch-hex { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+  pre {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 18px;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    overflow-x: auto;
+    color: var(--ink);
+  }
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="brand-dot"></span>CLEARVIEW CCTV · UI BLUEPRINT</div>
+    <h1>Clean Light Swiss-Style Reference Screens</h1>
+    <p class="lead">Open any screen below to inspect the exact layout, spacing, controls, and visual hierarchy to replicate inside the Vite + React + TypeScript frontend.</p>
+  </header>
+
+  <section class="grid">
+    <a class="card" href="01-live-workspace.html">
+      <span class="screen-num">SCREEN 01</span>
+      <h2>Live Workspace &amp; Zoom Inspector</h2>
+      <p>Single-screen operator portal: live Tier-1 enhanced stream on the left with interactive click-and-drag zoom box, paired with Tier-2 Raw-vs-Enhanced zoom preview, 3 core sliders, and recording controls on the right.</p>
+      <span class="cta">Open Live Workspace &rarr;</span>
+    </a>
+
+    <a class="card" href="02-source-connector.html">
+      <span class="screen-num">SCREEN 02</span>
+      <h2>Source Connector Modal</h2>
+      <p>Four-tab input picker covering USB / Android (<code>scrcpy</code> V4L2), IP / RTSP streams (Android IP Webcam or IP cameras), Local Video File upload &amp; loop, and zero-hardware Synthetic Night Demo mode.</p>
+      <span class="cta">Open Source Connector &rarr;</span>
+    </a>
+
+    <a class="card" href="03-recordings-vault.html">
+      <span class="screen-num">SCREEN 03</span>
+      <h2>Recordings &amp; Evidence Vault</h2>
+      <p>Stored data browser with rolling 5-minute enhanced MP4 segments, disk quota bar, and paired forensic zoom snapshots showing Raw Crop beside Enhanced 4&times; output and metadata.</p>
+      <span class="cta">Open Recordings Vault &rarr;</span>
+    </a>
+  </section>
+
+  <section class="tokens-section">
+    <h2>Design Tokens (<code>frontend/src/styles/tokens.css</code>)</h2>
+    <div class="swatches">
+      <div class="swatch"><div class="swatch-color" style="background:#FFFFFF"></div><div class="swatch-meta"><span class="swatch-name">Canvas</span><span class="swatch-hex">#FFFFFF</span></div></div>
+      <div class="swatch"><div class="swatch-color" style="background:#F8FAFC"></div><div class="swatch-meta"><span class="swatch-name">Surface</span><span class="swatch-hex">#F8FAFC</span></div></div>
+      <div class="swatch"><div class="swatch-color" style="background:#E2E8F0"></div><div class="swatch-meta"><span class="swatch-name">Border</span><span class="swatch-hex">#E2E8F0</span></div></div>
+      <div class="swatch"><div class="swatch-color" style="background:#0F172A"></div><div class="swatch-meta"><span class="swatch-name">Primary Ink</span><span class="swatch-hex">#0F172A</span></div></div>
+      <div class="swatch"><div class="swatch-color" style="background:#1D4ED8"></div><div class="swatch-meta"><span class="swatch-name">Cobalt Accent</span><span class="swatch-hex">#1D4ED8</span></div></div>
+      <div class="swatch"><div class="swatch-color" style="background:#0F766E"></div><div class="swatch-meta"><span class="swatch-name">MFSR Forensic Teal</span><span class="swatch-hex">#0F766E</span></div></div>
+      <div class="swatch"><div class="swatch-color" style="background:#DC2626"></div><div class="swatch-meta"><span class="swatch-name">Recording Red</span><span class="swatch-hex">#DC2626</span></div></div>
+    </div>
+    <pre>:root {
+  --bg: #FFFFFF;
+  --surface: #F8FAFC;
+  --border: #E2E8F0;
+  --ink: #0F172A;
+  --ink-2: #334155;
+  --muted: #64748B;
+  --accent: #1D4ED8;
+  --accent-soft: #EFF6FF;
+  --teal: #0F766E;
+  --teal-soft: #F0FDFA;
+  --danger: #DC2626;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+}</pre>
+  </section>
+</body>
+</html>
