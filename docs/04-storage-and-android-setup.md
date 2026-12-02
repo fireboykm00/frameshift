@@ -13,8 +13,8 @@ ffmpeg -y \
   storage/recordings/cam_%Y%m%d_%H%M%S.mp4
 ```
 
-- **Disk Rotation Guardrail:** Before starting each recording session (and every 5 minutes), check total size of `storage/recordings/`. If it exceeds `MAX_RECORDING_GB` (default `10 GB`), delete the oldest segment automatically.
-- **Zero-Crash Fallback:** If `ffmpeg` is not installed on the host, fall back cleanly to OpenCV `cv2.VideoWriter` (`mp4v`) rotating every 300 seconds and log a clear warning.
+- **Storage guardrail:** The shipped Vault checks its 10 GiB quota during recording and stops without silently deleting existing recordings or snapshots. Free space with the Vault's explicit delete controls.
+- **Recording fallback:** If FFmpeg is absent, the recorder uses OpenCV `VideoWriter` (`mp4v`) with the same segment duration. Some browsers cannot play that codec; download the MP4 or install FFmpeg with `libx264` for new recordings.
 
 ## 2. Paired Zoom Evidence Bundles
 
@@ -23,11 +23,12 @@ Whenever the user clicks **Save Snapshot** in the Zoom Inspector, create a times
 ```text
 storage/snapshots/20261130_194512_842/
 ├── raw_crop.png        # Exact unprocessed crop from the ring buffer (ground truth)
+├── original_preview.png # Matched enlargement of the original crop
 ├── enhanced.png        # Tier-2 MFSR (or optional AI) upscaled result
 └── meta.json           # Timestamp, source label, ROI box, filter params, frames aligned, AI flag
 ```
 
-Saving both images together guarantees you never lose the original optical evidence.
+The raw crop is unchanged from the normalized capture buffer. Keep the original recording separately if you need the source bitstream.
 
 ---
 
@@ -52,7 +53,7 @@ scrcpy --video-source=camera --camera-facing=back --camera-size=1280x720 \
        --no-audio --no-window --v4l2-sink=/dev/video2
 ```
 
-Then open ClearView CCTV → **Connect Source → USB / Android Camera** → select `/dev/video2`.
+Then open FrameShift → **Change source → USB camera** → select the actual V4L2 device shown by `v4l2-ctl`. Replace `/dev/video2` in the command above if your loopback device has a different number.
 
 ### Option B — Android Over Wi-Fi (Zero Linux Kernel Setup)
 
@@ -60,7 +61,7 @@ If you want a 30-second wireless demo on any OS:
 1. Install **IP Webcam** on Android ([Python + OpenCV setup guide](https://dev.to/jhparmar/building-a-live-streaming-viewer-with-python-and-opencv-44d8)).
 2. Connect phone and PC to the same Wi-Fi network (or phone hotspot).
 3. Tap **Start server** in the app and note the IPv4 URL (e.g., `http://192.168.1.42:8080`).
-4. In ClearView CCTV → **Connect Source → IP / RTSP Stream**, enter:
+4. In FrameShift → **Change source → Network stream**, enter:
    `http://192.168.1.42:8080/video`
 
 ### Option C — No Camera / Offline Demonstration

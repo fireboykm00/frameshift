@@ -2,6 +2,8 @@
 
 Base URL in development: `http://localhost:8000` (CORS enabled for `http://localhost:5173`).
 
+The shipped service binds to loopback. Browser mutations use `X-FrameShift-Request: 1`. The shipped UI uses binary RGBA via `/api/preview` and pins the exact `(generation, frame)` via `/api/pin` before sending a pixel `box`, `token`, and `key` to `/api/zoom/enhance`. MJPEG and the normalized JSON shape below remain available for clients that do not need frame pinning. A reconnect changes the generation, clears old capture frames, and temporarily reports `sourceState: "reconnecting"`.
+
 ## 1. Source Management Endpoints
 
 ### `GET /api/sources/devices`
@@ -124,7 +126,7 @@ When the user turns on "Live Zoom Lock", the frontend sends the ROI JSON once; t
 Starts or stops the FFmpeg 5-minute rolling MP4 recorder on the Tier-1 enhanced stream.
 
 ### `POST /api/snapshots/save`
-Saves the current Tier-2 zoom result as a paired forensic evidence bundle on disk (`storage/snapshots/<timestamp_id>/`). Accepts the last ROI params + optional `note` string. Returns the created snapshot metadata record.
+Saves a paired image bundle plus metadata. Use `{ "resultId": "…", "note": "…" }` to save the exact reviewed result; normalized ROI params also work and generate a new comparison. The normalized zoom response returns `result_id`; the pinned binary response returns `resultId` in its `X-FrameShift` header. Notes are optional.
 
 ### `GET /api/vault/recordings` & `GET /api/vault/snapshots`
 Lists saved MP4 segments and paired zoom snapshot bundles sorted newest-first, with direct static download/preview URLs under `/storage/recordings/...` and `/storage/snapshots/...`.

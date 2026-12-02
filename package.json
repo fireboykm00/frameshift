@@ -1,0 +1,25 @@
+{
+  "name": "frameshift",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "typecheck": "node tests/typecheck.ts",
+    "build": "pnpm --filter @frameshift/ui build && pnpm --filter @frameshift/service build",
+    "start": "sh backend/start.sh",
+    "start:prototype": "node dist/service/main.js",
+    "test": "node --test --test-isolation=none tests/*.test.ts",
+    "smoke": "node tests/smoke.ts",
+    "integration": "node tests/integration.ts",
+    "verify": "pnpm typecheck && pnpm test && pnpm build && pnpm integration && sh backend/verify.sh",
+    "release:archive": "pnpm typecheck && pnpm build && node tests/archive.ts"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "@types/node": "26.6.6"
+  },
+  "packageManager": "pnpm@12.23.0"
+}

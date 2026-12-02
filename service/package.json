@@ -1,0 +1,9 @@
+{
+  "name": "@frameshift/service",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  }
+}

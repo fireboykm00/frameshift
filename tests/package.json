@@ -1,0 +1,11 @@
+{
+  "name": "@frameshift/tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "playwright-core": "1.65.0"
+  }
+}

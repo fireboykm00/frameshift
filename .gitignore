@@ -1,0 +1,12 @@
+node_modules/
+dist/
+ui/dist/
+artifacts/
+__pycache__/
+.pytest_cache/
+.venv/
+*.onnx
+storage/
+contracts/*.js
+engine/*.js
+service/*.js
