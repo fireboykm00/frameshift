@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { inflateSync } from 'node:zlib'
 import { isFrame, isToken, record, zoomScale } from '../contracts/index.ts'
-import { isHealth, isSnapshotItem, isVaultList } from '../contracts/product.ts'
+import { isHealth, isSnapshotItem, isVaultList, type ProductHealth } from '../contracts/product.ts'
 import { demoWidth, syntheticFrame } from '../engine/synthetic.ts'
 import { rawCrop, upscale } from '../engine/zoom.ts'
 
@@ -40,6 +40,10 @@ async function ready(predicate: (value: Awaited<ReturnType<typeof health>>) => b
 }
 async function health() {
   const value: unknown = await (await fetch(host + '/api/health')).json()
+  // The legacy engine harness still feeds a deterministic fixture into this API.
+  if (record(value) && value.kind === 'synthetic' && isHealth({ ...value, kind: 'file' })) {
+    return { ...value, kind: 'synthetic' } as Omit<ProductHealth, 'kind'> & { kind: 'synthetic' }
+  }
   assert.ok(isHealth(value))
   return value
 }

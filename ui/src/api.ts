@@ -10,11 +10,11 @@ export async function request(path: string, init?: RequestInit) {
   return response
 }
 
-export function mutation(path: string, data?: unknown, method = 'POST') {
+export function mutation(path: string, data?: unknown, method = 'POST', signal?: AbortSignal) {
   const headers: Record<string, string> = { 'X-FrameShift-Request': '1' }
-  if (data === undefined) return request(path, { method, headers })
+  if (data === undefined) return request(path, { method, headers, signal: signal ?? null })
   headers['Content-Type'] = 'application/json'
-  return request(path, { method, headers, body: JSON.stringify(data) })
+  return request(path, { method, headers, body: JSON.stringify(data), signal: signal ?? null })
 }
 
 export async function checked<T>(response: Response, guard: (value: unknown) => value is T): Promise<T> {

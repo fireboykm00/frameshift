@@ -20,7 +20,7 @@ Read this file completely before writing any code. Your goal is to build **Clear
    - Always return **both** the raw nearest/bicubic baseline crop and the enhanced crop so the UI can toggle/compare them side by side.
    - Every saved zoom snapshot MUST write a paired bundle: `raw_crop.png`, `enhanced.png`, and `meta.json`.
 5. **Zero-Camera Bootability:**
-   - The system MUST start and be fully testable even if no USB camera, Android phone, or RTSP stream is connected, using the built-in **Synthetic Dark-Scene Demo Source** (`source_type: "synthetic"`).
+   - Start with no source selected, even if no camera is attached. The app offers only real sources; generated media belongs in automated tests.
 6. **UI Fidelity (Clean Light Swiss Design):**
    - Match the layout, typography, spacing, and crisp light palette defined in `ui-screens/01-live-workspace.html`, `02-source-connector.html`, and `03-recordings-vault.html`.
    - Keep the main workspace to **one screen** with **3 core sliders** (Denoise, Brightness/Gamma, Contrast/CLAHE) and **2 primary toggles** (AI Zoom / MFSR Mode, Record). Do not add bloated settings panels or dark-mode-only overrides.
@@ -28,7 +28,7 @@ Read this file completely before writing any code. Your goal is to build **Clear
 ## 2. Exact Build Order
 
 Execute tasks strictly in the order defined in `docs/05-build-tasks.md`:
-1. **Task 1 — Backend Core & SourceManager:** Scaffold `backend/` using `specs/requirements.txt`, implement `capture.py` (USB/V4L2, RTSP/HTTP IP, Video File with loop/pause, and Synthetic Demo Generator) + 8-frame ring buffer.
+1. **Task 1 — Backend Core & SourceManager:** Capture browser cameras, RTSP/HTTP streams and video files using an 8-frame ring buffer.
 2. **Task 2 — Tier-1 & Tier-2 Algorithms:** Implement `enhance.py` (Denoise → Gamma LUT → LAB CLAHE → Unsharp) and `upscaler.py` (Multi-Frame ECC Alignment + Sub-Pixel Lanczos4 Fusion + optional `upscaler_onnx.py` hook).
 3. **Task 3 — Storage & Recorder:** Implement `recorder.py` (FFmpeg subprocess pipe for rolling 5-minute MP4 segments + SQLite/JSON index + paired snapshot bundle saver).
 4. **Task 4 — FastAPI Server & API Contract:** Implement `main.py` matching every endpoint and schema in `docs/03-api-contract.md`.
@@ -42,5 +42,5 @@ Execute tasks strictly in the order defined in `docs/05-build-tasks.md`:
   - 8-frame ring buffer thread safety and ROI clamp enforcement (≤320×320).
   - Multi-frame alignment & fusion returning a sharp 4× upscaled image on synthetic noisy frames.
   - Snapshot bundle creation (`raw_crop.png`, `enhanced.png`, `meta.json`).
-- Backend boots cleanly via `uvicorn app.main:app --host 0.0.0.0 --port 8000` with no camera attached and serves `/api/health`, `/api/stream/live`, and `/api/zoom/enhance` using the synthetic source.
+- `sh start.sh` starts a loopback-only workspace with no source selected; browser tests exercise real source workflows with controlled inputs.
 - Frontend builds cleanly via `npm run build` with zero TypeScript errors and connects to the live backend at `http://localhost:8000`.

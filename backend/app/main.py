@@ -4,6 +4,7 @@ import base64
 from collections import deque
 from contextlib import asynccontextmanager
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -13,19 +14,27 @@ import time
 from urllib.parse import unquote, urlsplit
 from uuid import UUID, uuid4
 
+os.environ.setdefault('OPENCV_IO_MAX_IMAGE_PIXELS', str(16 * 1024 * 1024))
+
 import cv2
+import numpy as np
 from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
-from .capture import Capture, devices
+from .capture import Capture, devices, prepare
 from .enhance import enhance
 from .recorder import Recorder, ffmpeg_executable, recording_codec
-from .upscaler import compare
+from .upscaler import compare_detail
 from .vault import Vault
 
-DEFAULTS = {'denoise': .35, 'brightness': 1.15, 'contrast': 2.0, 'sharpen': .25, 'autoWB': False}
-SYNTHETIC = {'kind': 'synthetic', 'label': 'Synthetic Night Demo'}
+PRESETS = json.loads(Path(__file__).with_name('presets.json').read_text(encoding='utf-8'))
+DEFAULTS = PRESETS['natural']
+PIPELINE_VERSION = 'reference-v1'
+PIN_BYTES = 96 * 1024 ** 2
+DELIVERED_BYTES = 96 * 1024 ** 2
+DELIVERED_FRAMES = 32
+EMPTY = {'kind': 'none', 'label': 'No source connected'}
 ROOT = Path(os.getenv('FRAMESHIFT_DATA_DIR') or Path(os.getenv('XDG_DATA_HOME') or Path.home() / '.local/share') / 'frameshift')
 LIMIT = 512 * 1024 ** 2
 STATIC = Path(__file__).resolve().parents[2] / 'ui/dist'
@@ -48,8 +57,8 @@ def model_ready():
     return MODEL.is_file() and find_spec('onnxruntime') is not None
 
 
-def frame_info(frame):
-    h, w = frame.pixels.shape[:2]
+def frame_info(frame, inspection=False):
+    h, w = (frame.inspection if inspection else frame.pixels).shape[:2]
     return dict(generation=frame.generation, frame=frame.number, capturedAt=frame.captured_at, width=w, height=h)
 
 
@@ -79,10 +88,11 @@ class Workspace:
         self.filters = DEFAULTS.copy()
         self.original = False
         self.revision = 0
-        self.spec = SYNTHETIC.copy()
+        self.spec = EMPTY.copy()
         self.capture = Capture(self.spec)
         self.preview = None
-        self.delivered = deque(maxlen=8)
+        self.delivered = deque()
+        self.delivered_bytes = 0
         self.swapping = False
         self.pins = {}
         self.results = {}
@@ -90,6 +100,7 @@ class Workspace:
         self.uploads = {}
         self.upload_dir = tempfile.TemporaryDirectory(prefix='frameshift-import-')
         self.zoom_lock = Lock()
+        self.camera_lock = asyncio.Lock()
         self.upload_lock = asyncio.Lock()
         self.frames = 0
         self.tier_ms = 0.
@@ -106,19 +117,30 @@ class Workspace:
         while not self.stop_event.wait(.004):
             with self.lock:
                 capture, filters, revision = self.capture, self.filters, self.revision
+                bypass = self.original and self.recorder.mode != 'enhanced'
+                expired = capture.expired() and not self.swapping
+                if expired:
+                    self.replace(Capture(EMPTY), EMPTY)
+            if expired:
+                capture.stop()
+                self.recorder.stop()
+                continue
             frame = capture.latest()
             if frame is None or (frame.generation, frame.number, revision) == key:
                 continue
             key = frame.generation, frame.number, revision
             now = time.monotonic()
-            history = previous.pixels if previous and previous.generation == frame.generation and 0 < frame.number - previous.number <= 3 else None
+            fresh = (previous and previous.generation == frame.generation and previous.temporal_epoch == frame.temporal_epoch
+                     and 0 < frame.number - previous.number <= 3 and 0 <= frame.captured_at - previous.captured_at <= 250
+                     and previous.content_box == frame.content_box)
+            history = previous.pixels if fresh else None
             try:
-                pixels = enhance(frame.pixels, filters, history)
+                pixels = frame.pixels if bypass else enhance(frame.pixels, filters, history, content_rect=frame.content_box)
             except (cv2.error, ValueError):
                 continue
             previous = frame
             with self.lock:
-                if capture is not self.capture or capture.generation != frame.generation:
+                if capture is not self.capture or capture.generation != frame.generation or revision != self.revision:
                     continue
                 self.preview = frame, pixels, revision
                 self.frames += 1
@@ -128,7 +150,8 @@ class Workspace:
                     self.rate = count / (now - interval)
                     interval, count = now, 0
                 if not capture.paused and not capture.error:
-                    self.recorder.push(pixels)
+                    self.recorder.push(frame.inspection if self.recorder.mode == 'original' else pixels,
+                                       frame_key=(frame.generation, frame.number))
 
     def close(self):
         self.stop_event.set()
@@ -146,18 +169,31 @@ class Workspace:
             recorder = self.recorder.state
             generation, frame, count, error, reconnecting = cap.status()
             ready = bool(frame is not None and preview and preview[0].generation == generation and not error and not reconnecting)
-            state = 'reconnecting' if reconnecting else 'disconnected' if error else 'paused' if cap.paused else 'live' if ready else 'starting'
+            state = 'idle' if spec['kind'] == 'none' else 'reconnecting' if reconnecting else 'disconnected' if error else 'paused' if cap.paused else 'live' if ready else 'starting'
             return dict(connected=ready, source=spec['label'], generation=generation,
                         kind=spec['kind'], sourceState=state, buffer=count, recorder=recorder, filters=self.filters,
-                        original=self.original, **({'sourceError': error[:512]} if error else {}),
+                        original=self.original, presets=PRESETS, **({'sourceError': error[:512]} if error else {}),
+                        **({'nativeResolution': list(frame.inspection.shape[:2][::-1]), 'sourceResolution': frame.source_size,
+                            'previewResolution': [frame.content_box[2], frame.content_box[3]]} if frame is not None else {}),
                         source_type='ip' if spec['kind'] == 'network' else spec['kind'], source_label=spec['label'],
                         input_fps=round(cap.fps, 1), processed_fps=round(self.rate, 1) if ready else 0,
                         tier1_ms=round(self.tier_ms, 1) if ready else 0, recording=self.active(), active_segment=recorder.get('activeSegment'),
                         recordingCodec=recording_codec(),
                         buffer_frames=count, onnx_ready=model_ready())
 
-    def switch(self, spec):
+    def replace(self, candidate, spec):
+        # Called while holding the workspace lock.
+        old, self.capture = self.capture, candidate
+        self.spec, self.preview = spec, None
+        self.delivered.clear()
+        self.delivered_bytes = 0
+        self.pins.clear()
+        return old
+
+    def switch(self, spec, pixels=None, generation=None):
         with self.lock:
+            if generation is not None and generation != self.capture.generation:
+                bad(409, 'This source is no longer active.')
             if self.swapping or self.active():
                 bad(409, 'Finish recording or the current source change first.')
             self.swapping = True
@@ -165,17 +201,18 @@ class Workspace:
         committed = False
         try:
             candidate = Capture(spec)
-            candidate.start()
-            end = time.monotonic() + 8
-            while not candidate.latest() and not candidate.error and time.monotonic() < end:
-                time.sleep(.025)
-            if not candidate.latest():
-                bad(503, 'Could not open the source. Check that it is available and readable.')
+            if pixels is not None:
+                candidate.receive(pixels)
+            elif spec['kind'] != 'none':
+                candidate.start()
+                end = time.monotonic() + 8
+                while not candidate.latest() and not candidate.error and time.monotonic() < end:
+                    time.sleep(.025)
+                if not candidate.latest():
+                    bad(503, 'Could not open the stream. Check the direct video address and make sure the camera is reachable from FrameShift.'
+                        if spec['kind'] == 'network' else 'Could not open this video. Try an MP4 encoded as H.264.')
             with self.lock:
-                old, self.capture = self.capture, candidate
-                self.spec, self.preview = spec, None
-                self.delivered.clear()
-                self.pins.clear()
+                old = self.replace(candidate, spec)
                 committed = True
             old.stop()
             return self.state()
@@ -196,7 +233,7 @@ async def lifespan(_):
         await asyncio.to_thread(ws.close)
 
 
-app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(CORSMiddleware, allow_origins=['http://localhost:5173', 'http://127.0.0.1:5173'],
                    allow_methods=['GET', 'POST', 'PATCH', 'DELETE'], allow_headers=['Content-Type', 'X-FrameShift-Request', 'X-Filename'])
 
@@ -206,19 +243,25 @@ async def errors(_, exc):
     return JSONResponse({'error': str(exc.detail)}, status_code=exc.status_code)
 
 
+def local_request(headers):
+    host = headers.get('host', '')
+    return (re.fullmatch(r'(?:127\.0\.0\.1|localhost)(?::\d+)?', host)
+            and headers.get('origin') in (None, f'http://{host}', 'http://localhost:5173', 'http://127.0.0.1:5173')
+            and headers.get('sec-fetch-site') != 'cross-site')
+
+
 @app.middleware('http')
-async def loopback(request, call_next):
-    host = request.headers.get('host', '')
+async def protect_workspace(request, call_next):
     origin = request.headers.get('origin')
-    local = re.fullmatch(r'(?:127\.0\.0\.1|localhost)(?::\d+)?', host)
-    if not local or (origin and origin not in {f'http://{host}', 'http://localhost:5173', 'http://127.0.0.1:5173'}) or request.headers.get('sec-fetch-site') == 'cross-site':
-        return JSONResponse({'error': 'Use a localhost connection.'}, status_code=403)
+    if not local_request(request.headers):
+        return JSONResponse({'error': 'Open FrameShift on the same computer at its localhost address.'}, status_code=403)
     if request.method not in ('GET', 'HEAD', 'OPTIONS') and (origin or request.headers.get('sec-fetch-mode')) and request.headers.get('x-frameshift-request') != '1':
         return JSONResponse({'error': 'FrameShift request header required.'}, status_code=403)
     response = await call_next(request)
     response.headers['Cache-Control'] = 'no-store'
     response.headers['X-Content-Type-Options'] = 'nosniff'
     response.headers['Referrer-Policy'] = 'no-referrer'
+    response.headers['Permissions-Policy'] = 'camera=(self), microphone=()'
     return response
 
 
@@ -253,8 +296,14 @@ def preview():
         frame, enhanced, revision = ws.preview
         if not ws.delivered or (ws.delivered[-1].generation, ws.delivered[-1].number) != (generation, frame.number):
             ws.delivered.append(frame)
+            ws.delivered_bytes += frame.nbytes
+            # Keep a short byte-bounded history of what the browser could
+            # still be showing, independently of the live capture ring.
+            while len(ws.delivered) > 1 and (len(ws.delivered) > DELIVERED_FRAMES or ws.delivered_bytes > DELIVERED_BYTES):
+                ws.delivered_bytes -= ws.delivered.popleft().nbytes
         original = ws.original
-    return binary({**frame_info(frame), 'paintedAt': time.time_ns() // 1_000_000, 'original': original, 'revision': revision},
+    return binary({**frame_info(frame), 'contentBox': dict(zip(('x','y','width','height'), frame.content_box)),
+                   'paintedAt': time.time_ns() // 1_000_000, 'original': original, 'revision': revision},
                   frame.pixels if original else enhanced)
 
 
@@ -310,7 +359,10 @@ async def set_filters(request: Request):
         original = value.get('original' if ui else 'bypass_all', ws.original)
         if type(original) is not bool:
             bad(400, 'Invalid preview mode.')
-        ws.filters = {**ws.filters, **new}
+        preset = value.get('preset')
+        if 'preset' in value and (not isinstance(preset, str) or preset not in PRESETS):
+            bad(400, 'Unknown enhancement preset.')
+        ws.filters = PRESETS[preset].copy() if preset else {**ws.filters, **new}
         ws.original = original
         ws.revision += 1
         return {**filter_view(), 'filters': ws.filters, 'original': original, 'revision': ws.revision}
@@ -375,9 +427,7 @@ async def connect(request: Request):
     kind = value.get('kind', value.get('source_type'))
     target = value.get('target')
     spec = {'kind': kind, 'target': target}
-    if kind == 'synthetic':
-        spec = SYNTHETIC.copy()
-    elif kind == 'file' and isinstance(target, str):
+    if kind == 'file' and isinstance(target, str):
         source = ws.uploads.get(target) or next((v for v in reversed(list(ws.uploads.values())) if v[1] == target), None)
         if not source:
             bad(404, 'Choose an imported video first.')
@@ -387,21 +437,71 @@ async def connect(request: Request):
         if not camera:
             bad(404, 'Choose an available camera.')
         spec['label'] = camera['label']
-    elif kind in ('ip', 'network') and isinstance(target, str) and len(target) < 2048:
+    elif kind in ('ip', 'network'):
         try:
+            if not isinstance(target, str) or len(target) >= 2048:
+                raise ValueError()
             url = urlsplit(target)
             if url.scheme not in ('http', 'https', 'rtsp') or not url.hostname or url.fragment or re.search(r'[\x00-\x20]', target):
                 raise ValueError()
             port = f':{url.port}' if url.port else ''
         except ValueError:
             bad(400, 'Enter an RTSP, HTTP, or HTTPS stream URL.')
-        spec.update(kind='network', label=f'{url.scheme.upper()} · {url.hostname}{port}')
+        spec.update(kind='network', target=target, label=f'{url.scheme.upper()} · {url.hostname}{port}')
     else:
         bad(400, 'Choose a supported source type.')
     result = await asyncio.to_thread(ws.switch, spec)
     frame = ws.capture.latest()
     return {**result, 'status': 'connected', 'target': spec.get('target', '') if kind == 'usb' else spec['label'],
             'resolution': list(reversed(frame.pixels.shape[:2])) if frame else None, 'fps': result['input_fps']}
+
+
+def browser_pixels(payload):
+    try:
+        image = cv2.imdecode(np.frombuffer(payload, np.uint8), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
+    except cv2.error:
+        bad(400, 'Could not read a frame from this camera.')
+    if image is None or not (1 <= max(image.shape[:2]) <= 1920 and 1 <= min(image.shape[:2]) <= 1080):
+        bad(400, 'Could not read a frame from this camera.')
+    return prepare(image)
+
+
+@app.post('/api/sources/browser')
+async def browser_frame(request: Request):
+    generation = request.query_params.get('generation')
+    async with ws.camera_lock:
+        with ws.lock:
+            if generation is not None and (ws.spec['kind'] != 'browser' or generation != ws.capture.generation):
+                bad(409, 'This camera is no longer active. Connect it to use it again.')
+        mime = request.headers.get('content-type')
+        signatures = {'image/jpeg': b'\xff\xd8\xff', 'image/png': b'\x89PNG\r\n\x1a\n'}
+        if mime not in signatures:
+            bad(415, 'Expected a camera image.')
+        limit = 512 * 1024 if mime == 'image/jpeg' else 7 * 1024 ** 2
+        payload = bytearray()
+        async for block in request.stream():
+            if len(payload) + len(block) > limit:
+                bad(413, 'The camera image is too large.')
+            payload.extend(block)
+        if not payload.startswith(signatures[mime]):
+            bad(400, 'Could not read a frame from this camera.')
+        pixels = await asyncio.to_thread(browser_pixels, payload)
+        if generation is None:
+            return await asyncio.to_thread(ws.switch, {'kind': 'browser', 'label': 'This device’s camera'}, pixels)
+        with ws.lock:
+            if ws.spec['kind'] != 'browser' or generation != ws.capture.generation:
+                bad(409, 'This camera is no longer active. Connect it to use it again.')
+            ws.capture.receive(pixels)
+        return Response(status_code=204)
+
+
+@app.post('/api/sources/disconnect')
+async def disconnect(request: Request):
+    generation = (await data(request)).get('generation')
+    if not uuid_ok(generation):
+        bad(400, 'Select a current source.')
+    async with ws.camera_lock:
+        return await asyncio.to_thread(ws.switch, EMPTY, generation=generation)
 
 
 @app.post('/api/sources/playback')
@@ -431,6 +531,11 @@ def remember(entries, key, value, lifetime):
         del entries[next(iter(entries))]
 
 
+def frame_bytes(frames):
+    images = {id(image): image for frame in frames for image in (frame.pixels, frame.inspection)}
+    return sum(image.nbytes for image in images.values())
+
+
 @app.post('/api/pin')
 async def pin(request: Request):
     value = await data(request)
@@ -445,7 +550,13 @@ async def pin(request: Request):
         if frame is None or frame.generation != value['generation']:
             bad(409, 'That frame expired. Select a fresh frame.')
         token = str(uuid4())
-        remember(ws.pins, token, (frame, cap.through(number), ws.spec['label']), 120)
+        neighbors = [other for other in cap.through(number) if other.number < number]
+        while neighbors and frame_bytes([frame, *neighbors]) > PIN_BYTES:
+            neighbors.pop(0)
+        remember(ws.pins, token, (frame, neighbors, ws.spec['label']), 120)
+        while len(ws.pins) > 1 and frame_bytes(
+                item for _, (ref, past, _) in ws.pins.values() for item in (ref, *past)) > PIN_BYTES:
+            del ws.pins[next(iter(ws.pins))]
         return {'token': token}
 
 
@@ -455,8 +566,22 @@ def roi(value, frame, exact):
     window = [source.get(key) for key in keys] if isinstance(source, dict) else []
     if len(window) != 4 or any(type(v) not in (float, int) or not -1_000_000 <= v <= 1_000_000 for v in window):
         bad(400, 'Invalid crop.')
-    h, w = frame.pixels.shape[:2]
+    h, w = frame.inspection.shape[:2]
     x, y, rw, rh = window if exact else [n * extent for n, extent in zip(window, (w, h, w, h))]
+    if exact:
+        left, top, pw, ph = frame.content_box
+        # The UI selects on the letterboxed preview. Round outwards in native
+        # coordinates so no covered source pixel is silently excluded.
+        right = min(left + pw, max(left, x + max(1, rw)))
+        bottom = min(top + ph, max(top, y + max(1, rh)))
+        x = math.floor((max(left, min(left + pw - 1, x)) - left) * w / pw)
+        y = math.floor((max(top, min(top + ph - 1, y)) - top) * h / ph)
+        rw = math.ceil((right - left) * w / pw) - x
+        rh = math.ceil((bottom - top) * h / ph) - y
+        # Keep the centre of large native selections rather than unexpectedly
+        # inspecting only their top-left corner.
+        x += max(0, (rw - 320) // 2)
+        y += max(0, (rh - 320) // 2)
     x, y = max(0, min(w-1, int(x))), max(0, min(h-1, int(y)))
     minimum = 1 if exact else 32
     return dict(x=x, y=y, width=min(w-x, 320, max(minimum, int(rw))), height=min(h-y, 320, max(minimum, int(rh))))
@@ -485,36 +610,48 @@ def zoom(value, retain=True):
     mode = value.get('mode', 'single' if exact else 'mfsr')
     scale = value.get('scale', 4)
     count = value.get('frames_to_fuse', 8)
-    if mode not in ('single', 'multi', 'mfsr', 'mfsr_ai') or type(scale) is not int or scale not in (2, 3, 4) or type(count) is not int or not 1 <= count <= 8:
+    if mode not in ('single', 'multi', 'mfsr', 'mfsr_ai') or type(scale) is not int or scale not in (1, 2, 3, 4) or type(count) is not int or not 1 <= count <= 8:
         bad(400, 'Invalid detail settings.')
-    if mode == 'mfsr_ai' and not model_ready():
-        bad(409, 'Install the optional ONNX model and CPU runtime to enable AI zoom.')
     if not ws.zoom_lock.acquire(blocking=False):
         bad(503, 'Detail processing is busy. Try again.')
+    ai, info, ai_error = None, {}, None
     try:
-        raw, baseline, enhanced, used = compare(frame, neighbors[-count:], box, filters, 'single' if mode == 'single' else 'multi', scale)
+        past = [other for other in neighbors if other.number < frame.number]
+        detail = compare_detail(frame, past[-(count-1):] if count > 1 else [], box, filters,
+                                'single' if mode == 'single' else 'multi', scale)
         if mode == 'mfsr_ai':
-            from .upscaler_onnx import upscale as ai_upscale
-            try:
-                enhanced = ai_upscale(cv2.resize(enhanced, (box['width'], box['height']), interpolation=cv2.INTER_AREA), MODEL, scale)
-            except (ValueError, RuntimeError, OSError):
-                bad(503, 'The optional AI model could not process this crop. Check model compatibility or turn off AI Zoom.')
+            if model_ready():
+                from .upscaler_onnx import upscale_with_info
+                try:
+                    ai, info = upscale_with_info(detail.ai_input, MODEL, scale)
+                except (ValueError, RuntimeError, OSError):
+                    ai_error = 'The optional AI model could not process this crop. Showing the CPU result.'
+            else:
+                ai_error = 'AI Zoom is not installed. Showing the CPU result.'
     finally:
         ws.zoom_lock.release()
     identifier = str(uuid4())
-    meta = frame_info(frame)
+    source_frame = frame_info(frame, inspection=True)
+    outcome = dict(method=detail.method, coverage=round(detail.coverage, 4), pipelineVersion=PIPELINE_VERSION,
+                   **({'modelSha256': info['sha256'], 'modelName': info['name']} if info else {}),
+                   **({'aiError': ai_error} if ai_error else {}))
     with ws.lock:
         if ws.capture.generation != frame.generation:
             bad(409, 'The source changed. Select a fresh frame.')
         if retain:
-            remember(ws.results, identifier, (meta, source, box, filters, used, raw, baseline, enhanced, mode == 'mfsr_ai'), 600)
+            remember(ws.results, identifier, (source_frame, source, box, filters, detail.frames_used, detail.raw,
+                     detail.baseline, detail.enhanced, ai, outcome), 600)
             ws.last_result = identifier
     elapsed = round((time.monotonic()-started)*1000,1)
     if exact:
-        return binary({**meta, 'box': box, 'scale': scale, 'framesUsed': used, 'resultId': identifier, 'aiUsed': mode == 'mfsr_ai', 'processingMs': elapsed}, baseline, enhanced)
-    return dict(raw_crop_b64=png(baseline), enhanced_crop_b64=png(enhanced), source_box_px=list(box.values()), **({'result_id': identifier} if retain else {}),
-                output_size_px=[box['width']*scale, box['height']*scale], frames_aligned=used, mode_used=mode,
-                ai_hallucination_warning=mode == 'mfsr_ai', processing_ms=elapsed)
+        return binary({**frame_info(frame), **outcome, 'sourceFrame': source_frame, 'box': box, 'scale': scale,
+                       'framesUsed': detail.frames_used, 'resultId': identifier, 'aiUsed': ai is not None,
+                       'processingMs': elapsed}, detail.baseline, detail.enhanced, *(() if ai is None else (ai,)))
+    return dict(raw_crop_b64=png(detail.baseline), enhanced_crop_b64=png(ai if ai is not None else detail.enhanced),
+                 source_box_px=list(box.values()), **({'result_id': identifier} if retain else {}),
+                 output_size_px=[box['width']*scale, box['height']*scale], frames_aligned=detail.frames_used,
+                 mode_used=mode if ai_error is None else 'mfsr', ai_hallucination_warning=ai is not None, processing_ms=elapsed,
+                 **({'cpu_crop_b64': png(detail.enhanced)} if ai is not None else {}), **outcome)
 
 
 @app.post('/api/zoom/enhance')
@@ -537,20 +674,36 @@ async def save(request: Request):
     if note is not None and (not isinstance(note, str) or len(note) > 1000):
         bad(400, 'A note can contain up to 1000 characters.')
     try:
-        return await asyncio.to_thread(ws.vault.save_pair, *result[1][:-1], note, result[1][-1])
+        *pair, ai, outcome = result[1]
+        return await asyncio.to_thread(ws.vault.save_pair, *pair, note=note, ai_used=ai is not None, ai=ai, outcome=outcome)
     except (OSError, ValueError) as exc:
         bad(507, str(exc))
 
 
 @app.post('/api/recording/start', status_code=202)
-def record_start():
+async def record_start(request: Request):
+    value = await data(request)
+    mode = value.get('mode', 'enhanced')
+    if mode not in ('original', 'enhanced'):
+        bad(400, 'Invalid recording mode.')
+    return await asyncio.to_thread(start_recording, mode)
+
+
+def start_recording(mode):
     with ws.lock:
         if os.getenv('FRAMESHIFT_FFMPEG') and not ffmpeg_executable():
             bad(503, 'The configured FFmpeg executable could not be found.')
         generation, _, _, error, reconnecting = ws.capture.status()
         if ws.active() or not ws.preview or ws.preview[0].generation != generation or ws.swapping or error or reconnecting or ws.capture.paused:
             bad(409, 'A ready source and idle recorder are required.')
-        ws.recorder.start(ws.preview[1], ws.spec['label'])
+        frame, enhanced, _ = ws.preview
+        if mode == 'enhanced' and ws.original:
+            # The last preview skipped filters; force the first enhanced sample
+            # and cause the process thread to refresh even if the source paused.
+            enhanced = enhance(frame.pixels, ws.filters, content_rect=frame.content_box)
+            ws.revision += 1
+        ws.recorder.start(frame.inspection if mode == 'original' else enhanced, ws.spec['label'],
+                          mode=mode, frame_key=(frame.generation, frame.number))
         return ws.recorder.state
 
 
@@ -583,7 +736,7 @@ def delete(kind: str, identifier: str):
 @app.api_route('/api/vault/{kind}/{identifier}/{name}', methods=['GET', 'HEAD'])
 @app.api_route('/storage/{kind}/{identifier}/{name}', methods=['GET', 'HEAD'])
 def asset(kind: str, identifier: str, name: str, download: str | None = None):
-    allowed = {'snapshots': {'raw_crop.png', 'original_preview.png', 'enhanced.png', 'meta.json'}, 'recordings': {'recording.mp4', 'meta.json'}}
+    allowed = {'snapshots': {'raw_crop.png', 'original_preview.png', 'enhanced.png', 'ai.png', 'meta.json'}, 'recordings': {'recording.mp4', 'meta.json'}}
     path = ws.vault.asset(kind, identifier, name) if uuid_ok(identifier) and name in allowed.get(kind, ()) else None
     if not path:
         bad(404, 'Saved media is not available.')
@@ -592,8 +745,7 @@ def asset(kind: str, identifier: str, name: str, download: str | None = None):
 
 @app.websocket('/ws/telemetry')
 async def telemetry(socket: WebSocket):
-    host = socket.headers.get('host', '')
-    if not re.fullmatch(r'(?:127\.0\.0\.1|localhost)(?::\d+)?', host) or socket.headers.get('origin') not in (None, f'http://{host}', 'http://localhost:5173', 'http://127.0.0.1:5173'):
+    if not local_request(socket.headers):
         await socket.close(code=1008)
         return
     await socket.accept()
@@ -612,8 +764,7 @@ async def telemetry(socket: WebSocket):
 
 @app.websocket('/ws/zoom')
 async def zoom_stream(socket: WebSocket):
-    host = socket.headers.get('host', '')
-    if not re.fullmatch(r'(?:127\.0\.0\.1|localhost)(?::\d+)?', host) or socket.headers.get('origin') not in (None, f'http://{host}', 'http://localhost:5173', 'http://127.0.0.1:5173'):
+    if not local_request(socket.headers):
         await socket.close(code=1008)
         return
     await socket.accept()
@@ -647,5 +798,5 @@ async def zoom_stream(socket: WebSocket):
 def ui(name: str = ''):
     path = STATIC / 'index.html' if not name else STATIC / 'assets' / name
     if (name and not re.fullmatch(r'[A-Za-z0-9_.-]+\.(?:js|css)', name)) or not path.is_file():
-        bad(404, 'UI build missing. Run pnpm build.')
+        bad(404, 'FrameShift’s browser files are missing. See the setup instructions in README.md.')
     return FileResponse(path, headers={'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; frame-ancestors 'none'"})

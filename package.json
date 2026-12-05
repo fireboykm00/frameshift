@@ -1,6 +1,6 @@
 {
   "name": "frameshift",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -9,12 +9,12 @@
   "scripts": {
     "typecheck": "node tests/typecheck.ts",
     "build": "pnpm --filter @frameshift/ui build && pnpm --filter @frameshift/service build",
-    "start": "sh backend/start.sh",
-    "start:prototype": "node dist/service/main.js",
+    "start": "sh start.sh",
     "test": "node --test --test-isolation=none tests/*.test.ts",
     "smoke": "node tests/smoke.ts",
     "integration": "node tests/integration.ts",
     "verify": "pnpm typecheck && pnpm test && pnpm build && pnpm integration && sh backend/verify.sh",
+    "verify:all": "env -u FRAMESHIFT_TEST_ONNX pnpm verify && sh setup-ai.sh && FRAMESHIFT_TEST_ONNX=\"$PWD/models/realesr-general-x4v3.onnx\" pnpm verify",
     "release:archive": "pnpm typecheck && pnpm build && node tests/archive.ts"
   },
   "devDependencies": {

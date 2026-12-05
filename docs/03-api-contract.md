@@ -20,12 +20,12 @@ Enumerates available local V4L2/USB cameras (`/dev/video0..9`) and uploaded vide
 ```
 
 ### `POST /api/sources/connect`
-Switches the active `SourceManager` input seamlessly without restarting the server.
+Switches the active input without restarting the server. The workspace starts without a source (`kind: "none"`, `sourceState: "idle"`).
 ```json
-// Request body — one of 4 source_type values:
+// Request body:
 {
-  "source_type": "usb" | "ip" | "file" | "synthetic",
-  "target": "/dev/video2",          // device path, rtsp:// or http:// URL, filename, or "" for synthetic
+  "source_type": "usb" | "ip" | "file",
+  "target": "/dev/video2",          // legacy device path, direct stream URL, or uploaded file ID/name
   "loop_file": true                 // only used when source_type == "file"
 }
 ```
@@ -43,8 +43,14 @@ Response (`200 OK`):
 ### `POST /api/sources/upload`
 `multipart/form-data` upload of a `.mp4`, `.mkv`, `.avi`, or `.mov` file into `storage/uploads/`. Returns `{ "filename": "...", "size_bytes": 12345678 }`.
 
+### `POST /api/sources/browser`
+The browser obtains camera permission and sends PNGs without adding JPEG compression. Legacy local clients can still send JPEG. The first request returns workspace health, including a `generation`. Subsequent frames sent with `?generation=…` return `204`. A stale generation is rejected; an idle browser source expires automatically.
+
+### `POST /api/sources/disconnect`
+Send `{ "generation": "…" }` for the current source. Returns idle workspace health. Stop recording before disconnecting.
+
 ### `POST /api/sources/playback` *(when `source_type == "file"`)*
-Controls demo footage review: `{ "action": "pause" | "resume" | "seek", "timestamp_sec": 12.5 }`.
+Controls file playback: `{ "action": "pause" | "resume" | "seek", "timestamp_sec": 12.5 }`.
 
 ---
 
@@ -55,12 +61,13 @@ Returns `multipart/x-mixed-replace; boundary=frame` MJPEG stream of the Tier-1 e
 
 ### `GET /api/filters` & `PATCH /api/filters`
 Reads or updates live Tier-1 parameters immediately (applies on the very next frame).
+Use `{ "preset": "natural" }` or `{ "preset": "low-light" }` to replace all settings with a canonical preset. Health includes the preset values and decoded (`sourceResolution`), inspection (`nativeResolution`), and active preview (`previewResolution`) sizes as `[width, height]`.
 ```json
 {
   "denoise_strength": 0.35,   // 0.0 .. 1.0
-  "gamma": 1.15,              // 0.5 .. 2.2
-  "clahe_clip": 2.0,          // 0.0 .. 4.0
-  "sharpen": 0.25,            // 0.0 .. 1.0
+  "gamma": 1.10,              // 0.5 .. 2.2
+  "clahe_clip": 0.6,          // 0.0 .. 4.0
+  "sharpen": 0.12,            // 0.0 .. 1.0
   "auto_white_balance": false,
   "bypass_all": false         // instant raw vs enhanced toggle for full stream
 }
@@ -71,8 +78,8 @@ Returns live telemetry polled every 2 seconds by the top status bar (or pushed v
 ```json
 {
   "connected": true,
-  "source_type": "synthetic",
-  "source_label": "Synthetic Night Demo",
+  "source_type": "browser",
+  "source_label": "This device’s camera",
   "input_fps": 30.0,
   "processed_fps": 29.4,
   "tier1_ms": 8.2,
@@ -88,7 +95,7 @@ Returns live telemetry polled every 2 seconds by the top status bar (or pushed v
 ## 3. Tier-2 Zoom & Enhance Endpoints
 
 ### `POST /api/zoom/enhance`
-Processes a user-drawn zoom box from the raw 8-frame ring buffer.
+Processes a user-drawn zoom box from up to eight decoded frames. For the browser, `/api/pin` takes `{generation, frame}` and returns a token for the displayed frame. Pass `{token, key:{generation,frame}, box:{x,y,width,height}, scale, mode}` to zoom using preview coordinates. `/api/preview` supplies the active `contentBox` inside the preview. The zoom header uses the original preview frame identity, with `sourceFrame` and `box` describing the native crop. The body contains consecutive RGBA buffers: Original, CPU, and AI only when `aiUsed` is true. Missing or incompatible AI falls back to CPU with `aiError`. `coverage` is the fraction of native crop pixels where neighboring observations contributed; it is not a confidence score for the image.
 ```json
 // Request (normalized 0.0 .. 1.0 coordinates relative to video frame)
 {
@@ -96,7 +103,7 @@ Processes a user-drawn zoom box from the raw 8-frame ring buffer.
   "y": 0.28,
   "w": 0.14,
   "h": 0.18,
-  "scale": 4,                 // 2 | 3 | 4
+  "scale": 4,                 // 1 | 2 | 3 | 4
   "mode": "mfsr",             // "mfsr" (default pure algo) | "mfsr_ai" (if ONNX ready)
   "frames_to_fuse": 6         // 1 .. 8
 }
@@ -123,10 +130,11 @@ When the user turns on "Live Zoom Lock", the frontend sends the ROI JSON once; t
 ## 4. Storage, Recording & Evidence Vault Endpoints
 
 ### `POST /api/recording/start` & `POST /api/recording/stop`
-Starts or stops the FFmpeg 5-minute rolling MP4 recorder on the Tier-1 enhanced stream.
+Start with `{ "mode": "enhanced" }` (default) or `{ "mode": "original" }` (decoded inspection frames, no enhancement). Both write silent MP4 segments at 25 fps. Saved metadata includes `framesWritten` and `repeatedFrames`, which counts reuse of the same source frame identifier within a segment. The original mode is re-encoded, not a bitstream copy.
 
 ### `POST /api/snapshots/save`
 Saves a paired image bundle plus metadata. Use `{ "resultId": "…", "note": "…" }` to save the exact reviewed result; normalized ROI params also work and generate a new comparison. The normalized zoom response returns `result_id`; the pinned binary response returns `resultId` in its `X-FrameShift` header. Notes are optional.
+New bundles store native `raw_crop.png`, `original_preview.png`, CPU `enhanced.png`, and optional `ai.png`. `meta.json` records the pipeline version, method, fusion coverage, and model SHA-256 when AI ran.
 
 ### `GET /api/vault/recordings` & `GET /api/vault/snapshots`
 Lists saved MP4 segments and paired zoom snapshot bundles sorted newest-first, with direct static download/preview URLs under `/storage/recordings/...` and `/storage/snapshots/...`.

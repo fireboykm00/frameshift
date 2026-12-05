@@ -66,7 +66,7 @@ function trim<T extends { expires: number }>(map: Map<string, T>, max: number) {
 }
 const cleanupTimer = setInterval(() => { trim(pins, 3); trim(results, 3) }, 10_000).unref()
 
-function health(): ProductHealth {
+function health(): Omit<ProductHealth, 'kind'> & { kind: SourceSpec['kind'] } {
   const state = liveFailed ? 'disconnected' : sourceState
   return { connected: Boolean(preview) && (state === 'live' || state === 'paused'), source, generation, kind: spec.kind,
     sourceState: state, ...(sourceError ? { sourceError } : {}), buffer: ring.size, recorder: recorder.state, filters, original }

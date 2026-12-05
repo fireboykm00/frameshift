@@ -19,6 +19,7 @@ ASSETS = {
     'snapshots': ('raw_crop.png', 'original_preview.png', 'enhanced.png', 'meta.json'),
     'recordings': ('recording.mp4', 'meta.json'),
 }
+OPTIONAL_ASSETS = {'snapshots': ('ai.png',)}
 _ID = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 
 
@@ -106,7 +107,7 @@ class Vault:
         for kind, names in ASSETS.items():
             for folder in self._parent(kind).iterdir():
                 if (folder.name.startswith('.') or _valid_id(folder.name)) and _is_directory(folder):
-                    yield kind, folder, [_file_size(folder / name) for name in names]
+                    yield kind, folder, [_file_size(folder / name) for name in (*names, *OPTIONAL_ASSETS.get(kind, ()))]
 
     def _used(self, exclude=None):
         return sum(sum(sizes) for _, folder, sizes in self._bundles() if folder != exclude)
@@ -117,7 +118,7 @@ class Vault:
             for kind, folder, sizes in self._bundles():
                 size = sum(sizes)
                 result['usedBytes'] += size
-                if not _valid_id(folder.name) or not all(sizes):
+                if not _valid_id(folder.name) or not all(sizes[:len(ASSETS[kind])]):
                     continue
                 try:
                     item = json.loads((folder / 'meta.json').read_text(encoding='utf-8'))
@@ -133,6 +134,8 @@ class Vault:
                 elif (any(not isinstance(item.get(key), dict) for key in ('frame', 'box', 'filters'))
                       or type(item.get('scale')) is not int or not 1 <= item['scale'] <= 4
                       or type(item.get('framesUsed')) is not int or not 1 <= item['framesUsed'] <= 8):
+                    continue
+                if kind == 'snapshots' and item.get('aiAsset') is True and not sizes[-1]:
                     continue
                 result[kind].append({**item, 'sizeBytes': size})
         for kind in ASSETS:
@@ -156,27 +159,35 @@ class Vault:
 
     def save_pair(self, frame: dict, source: str, box: dict, filters: dict, frames_used: int,
                   raw: np.ndarray, baseline: np.ndarray, enhanced: np.ndarray,
-                  note=None, ai_used=False) -> dict:
+                  note=None, ai_used=False, *, ai=None, outcome=None) -> dict:
         if (not isinstance(source, str) or not all(isinstance(v, dict) for v in (frame, box, filters))
                 or type(frames_used) is not int or not 1 <= frames_used <= 8
                 or type(ai_used) is not bool or (note is not None and not isinstance(note, str))):
             raise ValueError('Invalid snapshot metadata.')
         scale = _scale(frame, box, raw, baseline, enhanced)
+        if ai is not None and (not ai_used or _scale(frame, box, raw, baseline, ai) != scale):
+            raise ValueError('Invalid AI crop geometry.')
         item = dict(id=str(uuid4()), createdAt=time.time_ns() // 1_000_000, source=source,
                     frame=dict(frame), box=dict(box), filters=dict(filters), scale=scale,
                     framesUsed=frames_used, aiUsed=ai_used)
         if note is not None:
             item['note'] = note
+        if outcome:
+            item.update({key: outcome[key] for key in ('method', 'coverage', 'pipelineVersion', 'modelSha256', 'modelName', 'aiError') if key in outcome})
+        if ai is not None:
+            item['aiAsset'] = True
 
-        images = [_png(image) for image in (raw, baseline, enhanced)]
-        size = sum(map(len, images))
+        images = {name: _png(image) for name, image in zip(ASSETS['snapshots'][:-1], (raw, baseline, enhanced), strict=True)}
+        if ai is not None:
+            images['ai.png'] = _png(ai)
+        size = sum(map(len, images.values()))
         with self._lock:
             free = self.quota_bytes - self._used()
             if size >= free:
                 raise VaultQuotaError()
             with tempfile.TemporaryDirectory(prefix='.pending-', dir=self._parent('snapshots')) as stage:
                 folder = Path(stage)
-                for name, image in zip(ASSETS['snapshots'][:-1], images, strict=True):
+                for name, image in images.items():
                     (folder / name).write_bytes(image)
                 return self._publish(folder, item, size, free)
 
@@ -204,14 +215,14 @@ class Vault:
         with self._lock:
             return max(0, self.quota_bytes - self._used(exclude=path.parent))
 
-    def _commit_recording(self, path, source, created_at, duration_ms, codec):
+    def _commit_recording(self, path, source, created_at, duration_ms, codec, **capture):
         with self._lock:
             if path.parent != self._recording:
                 raise RuntimeError('Recording stage is no longer open.')
             size = _file_size(path)
             if not size:
                 raise OSError('The recorder did not produce an MP4.')
-            item = dict(id=path.parent.name.removeprefix('.pending-'), source=source, createdAt=created_at, durationMs=duration_ms, codec=codec)
+            item = dict(id=path.parent.name.removeprefix('.pending-'), source=source, createdAt=created_at, durationMs=duration_ms, codec=codec, **capture)
             return self._publish(path.parent, item, size, self.quota_bytes - self._used(exclude=path.parent))
 
     def remove(self, kind: str, id: str) -> bool:
@@ -228,7 +239,7 @@ class Vault:
             return True
 
     def asset(self, kind: str, id: str, name: str) -> Path | None:
-        if kind not in ASSETS or name not in ASSETS[kind] or not _valid_id(id):
+        if kind not in ASSETS or name not in (*ASSETS[kind], *OPTIONAL_ASSETS.get(kind, ())) or not _valid_id(id):
             return None
         with self._lock:
             folder = self._parent(kind) / id

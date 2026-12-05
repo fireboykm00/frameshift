@@ -30,7 +30,7 @@ def _now_ms():
 
 def _valid_rgb(pixels):
     return (isinstance(pixels, np.ndarray) and pixels.dtype == np.uint8 and pixels.ndim == 3
-            and 1 <= pixels.shape[0] <= 2160 and 1 <= pixels.shape[1] <= 4096 and pixels.shape[2] == 3)
+            and 1 <= max(pixels.shape[:2]) <= 4096 and 1 <= min(pixels.shape[:2]) <= 2160 and pixels.shape[2] == 3)
 
 
 def _quota_limit(capacity):
@@ -58,14 +58,15 @@ class _Session:
     source: str
     shape: tuple[int, int, int]
     started_at: int
-    latest: tuple[float, bytes]
+    latest: tuple[float, bytes, object]
+    mode: str
     stopping: Event = field(default_factory=Event)
     error: str | None = None
     thread: Thread | None = None
 
 
 class _Encoder:
-    def __init__(self, path, shape, limit):
+    def __init__(self, path, shape, limit, mode='enhanced'):
         h, w, _ = shape
         pad = ['-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2'] if w % 2 or h % 2 else []
         self._args = [os.getenv('FRAMESHIFT_FFMPEG') or 'ffmpeg',
@@ -75,6 +76,7 @@ class _Encoder:
                       '-pixel_format', 'rgb24', '-video_size', f'{w}x{h}',
                       '-framerate', str(FPS), '-i', 'pipe:0', '-an', *pad,
                       '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-threads', '2',
+                      '-crf', '16' if mode == 'original' else '20',
                       '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-flush_packets', '1',
                       '-fs', str(limit), '-f', 'mp4', str(path)]
         self.frames = 0
@@ -162,7 +164,7 @@ class _Encoder:
 
 class _OpenCVEncoder:
     """Offline fallback when FFmpeg is not installed (not all browsers play mp4v)."""
-    def __init__(self, path, shape, limit):
+    def __init__(self, path, shape, limit, mode='enhanced'):
         self.path, self.shape, self.limit = path, shape, limit
         self.frames = 0
         height, width, _ = shape
@@ -216,18 +218,23 @@ class Recorder:
         with self._lock:
             return self._status.copy()
 
-    def start(self, pixels: np.ndarray, source: str) -> None:
-        if not _valid_rgb(pixels) or not isinstance(source, str):
+    @property
+    def mode(self):
+        with self._lock:
+            return self._session.mode if self._session is not None else None
+
+    def start(self, pixels: np.ndarray, source: str, *, mode='enhanced', frame_key=None) -> None:
+        if not _valid_rgb(pixels) or not isinstance(source, str) or mode not in ('enhanced', 'original'):
             raise ValueError('Invalid recording frame or source.')
         with self._lock:
             if self._session is not None:
                 raise RuntimeError(f"Recording cannot start while {self._status['phase']}.")
-            first = time.monotonic(), pixels.tobytes()
-            session = _Session(source, pixels.shape, _now_ms(), first)
-            session.thread = Thread(target=self._run, args=(session, first[1]), daemon=True,
+            first = time.monotonic(), pixels.tobytes(), frame_key if frame_key is not None else object()
+            session = _Session(source, pixels.shape, _now_ms(), first, mode)
+            session.thread = Thread(target=self._run, args=(session, first), daemon=True,
                                     name='frameshift-recorder')
             self._session = session
-            self._status = {'phase': 'starting', 'startedAt': session.started_at}
+            self._status = {'phase': 'starting', 'startedAt': session.started_at, 'mode': mode}
             try:
                 session.thread.start()
             except RuntimeError as exc:
@@ -235,7 +242,7 @@ class Recorder:
                 self._status = {'phase': 'failed', 'startedAt': session.started_at, 'error': str(exc)}
                 raise
 
-    def push(self, pixels: np.ndarray) -> None:
+    def push(self, pixels: np.ndarray, *, frame_key=None) -> None:
         with self._lock:
             session = self._session
             if session is None or session.stopping.is_set():
@@ -245,7 +252,7 @@ class Recorder:
                 return
         # Take ownership without holding the state lock. Replace the slot rather
         # than queueing up work when the source is faster than the encoder.
-        sample = time.monotonic(), pixels.tobytes()
+        sample = time.monotonic(), pixels.tobytes(), frame_key if frame_key is not None else object()
         with self._lock:
             if self._session is session and not session.stopping.is_set() and sample[0] >= session.latest[0]:
                 session.latest = sample
@@ -261,7 +268,7 @@ class Recorder:
     def _request_stop(self, session, error=None):
         """Request stop while holding the state lock."""
         session.error = session.error or error
-        self._status = {'phase': 'finalizing', 'startedAt': session.started_at}
+        self._status = {'phase': 'finalizing', 'startedAt': session.started_at, 'mode': session.mode}
         session.stopping.set()
 
     def _run(self, session, first):
@@ -273,10 +280,11 @@ class Recorder:
                     with self._lock:
                         if not initial and session.stopping.is_set():
                             break
-                        pixels = first if initial else session.latest[1]
+                        sample = first if initial else session.latest
                     created_at = session.started_at if initial else _now_ms()
-                    frames, encoder_codec = self._segment(session, path, pixels)
-                    self._vault._commit_recording(path, session.source, created_at, frames * (1000 // FPS), encoder_codec)
+                    frames, encoder_codec, repeats = self._segment(session, path, sample)
+                    self._vault._commit_recording(path, session.source, created_at, frames * (1000 // FPS), encoder_codec,
+                                                  mode=session.mode, framesWritten=frames, repeatedFrames=repeats)
                 initial = False
                 first = None
         except Exception as exc:
@@ -296,9 +304,11 @@ class Recorder:
             raise VaultQuotaError()
         limit = _quota_limit(capacity)
         submitted = 0
+        repeats = []
+        last_key = None
         codec = recording_codec()
         encoder_cls = _Encoder if codec == 'h264' else _OpenCVEncoder
-        with encoder_cls(path, session.shape, limit) as encoder:
+        with encoder_cls(path, session.shape, limit, session.mode) as encoder:
             epoch = last_progress = time.monotonic()
             next_check = epoch + .5
             encoded = 0
@@ -311,7 +321,7 @@ class Recorder:
                     encoded, last_progress = encoder.frames, now
                 failure = None
                 with self._lock:
-                    received, latest = session.latest
+                    received, latest, sample_key = session.latest
                     if submitted and now - received > STALE_TIMEOUT:
                         failure = 'Recording stopped because the source stopped sending fresh frames.'
                 if now - due > WRITE_TIMEOUT or now - last_progress > PROGRESS_TIMEOUT:
@@ -326,23 +336,27 @@ class Recorder:
                         self._request_stop(session, failure)
                     break
                 try:
-                    encoder.write(latest if submitted else first, WRITE_TIMEOUT if submitted else STARTUP_TIMEOUT)
+                    encoder.write(latest if submitted else first[1], WRITE_TIMEOUT if submitted else STARTUP_TIMEOUT)
                 except BrokenPipeError:
                     break  # An FFmpeg -fs hit can close the pipe with a playable prefix.
                 if not submitted:
                     # Starting FFmpeg is not part of the clip clock. Do not try
                     # to encode a catch-up burst before the pipe is even ready.
                     epoch = last_progress = time.monotonic()
+                    sample_key = first[2]
+                repeats.append(sample_key == last_key)
+                last_key = sample_key
                 submitted += 1
                 with self._lock:
                     if submitted == 1 and self._status['phase'] != 'finalizing':
-                        self._status = {'phase': 'recording', 'startedAt': session.started_at, 'activeSegment': path.parent.name.removeprefix('.pending-')}
+                        self._status = {'phase': 'recording', 'startedAt': session.started_at, 'mode': session.mode,
+                                        'activeSegment': path.parent.name.removeprefix('.pending-')}
             code = encoder.finish()
             if code == 0 and 0 < encoder.frames <= submitted:
                 if _file_size(path) >= limit:
                     with self._lock:
                         self._request_stop(session, str(VaultQuotaError()))
-                    return encoder.frames, codec
+                    return encoder.frames, codec, sum(repeats[:encoder.frames])
                 if encoder.frames == submitted:
-                    return encoder.frames, codec
+                    return encoder.frames, codec, sum(repeats)
             raise OSError(f'Recording failed: {encoder.reason(code)}')

@@ -1,4 +1,14 @@
-# FrameShift 0.1.0 — Linux x64
+# FrameShift release notes
+
+## 0.2.0 — Mac and Linux test build
+
+- One `sh start.sh` command prepares the app, the pinned Real-ESRGAN model, and the CPU ONNX runtime. Inference starts only when **AI Zoom** is selected. If AI setup fails, the other modes remain usable.
+- The workspace opens with no source selected. It accepts host browser cameras, imported video, and direct RTSP and HTTP camera feeds. RTSP has bounded 6.5-second open/read timeouts; HTTP timeouts are unchanged.
+- The inspector starts at 2× with Original alongside single-frame CPU. 3× and 4×, multi-frame denoising, AI, wipe, and 1:1 output pixels remain available. Vault snapshots keep decoded inspection pixels separate from enlarged Original, CPU, and AI results.
+- The recording selector starts at Original quality. Enhanced remains selectable; neither mode preserves the original bitstream or audio.
+- See [Installation](../INSTALLATION.md) for macOS, Linux, phone connections, controls, and verification. Linux fixture and browser checks are not a substitute for a native Mac or physical phone test.
+
+## 0.1.0 — Linux x64 (historical)
 
 FrameShift is a single-user, loopback-only video workspace for synthetic footage, imported videos, V4L2 cameras, and direct RTSP/HTTP feeds. It does not require a camera, cloud service, account, GPU, or AI model.
 

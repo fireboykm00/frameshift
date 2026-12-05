@@ -1,0 +1,4 @@
+{
+  "natural": {"denoise": 0.35, "brightness": 1.1, "contrast": 0.6, "sharpen": 0.12, "autoWB": false},
+  "low-light": {"denoise": 0.65, "brightness": 1.45, "contrast": 0.8, "sharpen": 0.1, "autoWB": false}
+}

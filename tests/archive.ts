@@ -15,16 +15,17 @@ try {
   await mkdir(join(root, 'backend'), { recursive: true })
   await mkdir(join(root, 'specs'), { recursive: true })
   await cp('backend/app', join(root, 'backend', 'app'), { recursive: true, filter: path => !path.includes('__pycache__') && !path.endsWith('.pyc') })
-  await cp('backend/start.sh', join(root, 'backend', 'start.sh'))
   await cp('specs/requirements.txt', join(root, 'specs', 'requirements.txt'))
   await cp('ui/dist', join(root, 'ui', 'dist'), { recursive: true })
   await cp('README.md', join(root, 'README.md'))
+  await cp('INSTALLATION.md', join(root, 'INSTALLATION.md'))
   await mkdir(join(root, 'docs'), { recursive: true })
-  for (const document of ['03-api-contract.md', '04-storage-and-android-setup.md', '06-release-notes.md']) {
+  for (const document of ['02-algorithms-pipeline.md', '03-api-contract.md', '04-storage-and-android-setup.md', '06-release-notes.md']) {
     await cp(join('docs', document), join(root, 'docs', document))
   }
   await cp('specs/requirements-ai.txt', join(root, 'specs', 'requirements-ai.txt'))
-  await writeFile(join(root, 'start.sh'), '#!/bin/sh\nset -eu\ncd "$(dirname -- "$0")"\nexec sh backend/start.sh\n', { mode: 0o755 })
+  await cp('setup-ai.sh', join(root, 'setup-ai.sh'))
+  await cp('start.sh', join(root, 'start.sh'))
   await mkdir('artifacts', { recursive: true })
   const fileName = `${name}.tar.gz`
   const output = resolve('artifacts', fileName)

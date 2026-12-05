@@ -21,7 +21,7 @@ function App() {
   }, [])
   useEffect(() => {
     document.title = `${page === 'live' ? 'Live workspace' : 'Recordings vault'} · FrameShift`
-    if (previousPage.current !== page) main.current?.querySelector('h1')?.focus()
+    if (previousPage.current !== page) main.current?.querySelector<HTMLHeadingElement>('h1:not([hidden] h1)')?.focus()
     previousPage.current = page
   }, [page])
 
@@ -32,10 +32,12 @@ function App() {
           <a href="#live" aria-current={page === 'live' ? 'page' : undefined}>Live</a>
           <a href="#vault" aria-current={page !== 'live' ? 'page' : undefined}>Vault</a>
         </nav>
-        <span className="local"><span aria-hidden="true" /> Local session</span>
       </div>
     </header>
-    <div ref={main}>{page === 'live' ? <Live /> : <Vault key={page} initialTab={page} />}</div>
+    <div ref={main}>
+      <div hidden={page !== 'live'}><Live visible={page === 'live'} /></div>
+      {page !== 'live' && <Vault key={page} initialTab={page} />}
+    </div>
   </>
 }
 

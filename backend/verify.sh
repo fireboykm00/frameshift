@@ -2,11 +2,13 @@
 set -eu
 cd "$(dirname -- "$0")/.."
 if [ -n "${FRAMESHIFT_PYTHON:-}" ]; then
-  python=$FRAMESHIFT_PYTHON
-elif [ -x .venv/bin/python ]; then
-  python=.venv/bin/python
-else
-  python=python3
+  "$FRAMESHIFT_PYTHON" -m pytest -q backend/tests
+  exec node tests/smoke.ts
 fi
-"$python" -m pytest -q backend/tests
-FRAMESHIFT_PYTHON="$python" node tests/smoke.ts
+set -- --with-requirements specs/requirements.txt
+if [ -n "${FRAMESHIFT_TEST_ONNX:-}" ]; then
+  set -- "$@" --with-requirements specs/requirements-ai.txt
+fi
+exec uv run --no-project --python 3.12 "$@" sh -c '
+  python -m pytest -q backend/tests && FRAMESHIFT_PYTHON="$(command -v python)" node tests/smoke.ts
+'

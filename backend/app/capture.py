@@ -13,7 +13,10 @@ import cv2
 import numpy as np
 
 WIDTH, HEIGHT = 1280, 720
+INSPECTION_PIXELS = 3840 * 2160
+CAPTURE_BYTES = 96 * 1024 ** 2
 OPEN_TIMEOUT_MS, READ_TIMEOUT_MS = 3000, 2500
+RTSP_TIMEOUT_MS = 6500  # A late subscriber may have to wait for the next H.264 keyframe.
 RECONNECT_SECONDS = 2
 # OpenCV's FFmpeg backend reads this option when opening a capture.
 os.environ.setdefault('OPENCV_FFMPEG_CAPTURE_OPTIONS', 'rtsp_transport;tcp')
@@ -25,6 +28,26 @@ class Frame:
     captured_at: int
     pixels: np.ndarray
     generation: str
+    native: np.ndarray | None = None
+    rect: tuple[int, int, int, int] | None = None
+    decoded_size: tuple[int, int] | None = None
+    temporal_epoch: int = 0
+
+    @property
+    def inspection(self):
+        return self.native if self.native is not None else self.pixels
+
+    @property
+    def content_box(self):
+        return self.rect or (0, 0, self.pixels.shape[1], self.pixels.shape[0])
+
+    @property
+    def source_size(self):
+        return self.decoded_size or self.inspection.shape[:2][::-1]
+
+    @property
+    def nbytes(self):
+        return self.pixels.nbytes + (self.native.nbytes if self.native is not None else 0)
 
 
 def devices():
@@ -97,16 +120,25 @@ def synthetic(number, noisy=True):
     return cv2.add(pixels, cv2.merge((offsets, offsets, offsets)), dtype=cv2.CV_8U)
 
 
-def normalize(bgr):
+def prepare(bgr):
+    """Keep decoded RGB for inspection and separately construct the bounded preview."""
     h,w = bgr.shape[:2]
+    cap = min(1, 4096/max(w,h), 2160/min(w,h), (INSPECTION_PIXELS/(w*h))**.5)
+    native = cv2.cvtColor(bgr if cap == 1 else cv2.resize(bgr, (max(1,int(w*cap)),max(1,int(h*cap))),
+                          interpolation=cv2.INTER_AREA),cv2.COLOR_BGR2RGB)
+    nh,nw = native.shape[:2]
     scale = min(WIDTH/w,HEIGHT/h)
     tw,th = max(1,round(w*scale)),max(1,round(h*scale))
-    source = bgr if (w,h)==(tw,th) else cv2.resize(bgr,(tw,th),interpolation=cv2.INTER_AREA if scale<1 else cv2.INTER_LINEAR)
-    image = cv2.cvtColor(source,cv2.COLOR_BGR2RGB)
+    image = native if (nw,nh)==(tw,th) else cv2.resize(native,(tw,th),interpolation=cv2.INTER_AREA if tw<nw else cv2.INTER_LINEAR)
+    x,y = (WIDTH-tw)//2,(HEIGHT-th)//2
     if (tw,th) != (WIDTH,HEIGHT):
-        x,y = (WIDTH-tw)//2,(HEIGHT-th)//2
         image = cv2.copyMakeBorder(image,y,HEIGHT-th-y,x,WIDTH-tw-x,cv2.BORDER_CONSTANT)
-    return image
+    image.flags.writeable = native.flags.writeable = False
+    return image, None if native is image else native, (x,y,tw,th), (w,h)
+
+
+def normalize(bgr):
+    return prepare(bgr)[0]
 
 
 class Capture:
@@ -121,6 +153,8 @@ class Capture:
         self._frames = deque(maxlen=8)
         self._latest = None
         self._thread = Thread(target=self._read,daemon=True,name=f'capture-{spec["kind"]}')
+        self._last_received = monotonic()
+        self._epoch = 0
 
     @property
     def paused(self):
@@ -130,7 +164,11 @@ class Capture:
         self._paused.set()
 
     def resume(self):
-        self._paused.clear()
+        with self._lock:
+            if self._paused.is_set():
+                self._epoch += 1
+                self._frames.clear()
+                self._paused.clear()
 
     def latest(self):
         with self._lock:
@@ -149,11 +187,32 @@ class Capture:
             return [f for f in self._frames if f.number <= number]
 
     def start(self):
-        self._thread.start()
+        if self.spec['kind'] not in ('none', 'browser'):
+            self._thread.start()
 
     def stop(self, timeout=1.5):
         self._stop.set()
-        self._thread.join(timeout=timeout)
+        if self._thread.ident is not None:
+            self._thread.join(timeout=timeout)
+
+    def _append(self, frame):
+        self._latest = frame
+        self._frames.append(frame)
+        retained = sum(f.nbytes for f in self._frames)
+        while len(self._frames) > 1 and retained > CAPTURE_BYTES:
+            retained -= self._frames.popleft().nbytes
+
+    def receive(self, sample):
+        """Latest browser frame only; the same ring and processing thread as other inputs."""
+        pixels, native, rect, decoded_size = sample
+        pixels.flags.writeable = False
+        with self._lock:
+            number = self._latest.number + 1 if self._latest else 1
+            self._append(Frame(number, time_ns()//1_000_000, pixels, self.generation, native, rect, decoded_size, self._epoch))
+            self._last_received = monotonic()
+
+    def expired(self):
+        return self.spec['kind'] == 'browser' and monotonic() - self._last_received > 12
 
     def _open(self):
         kind, target = self.spec['kind'], self.spec['target']
@@ -170,7 +229,9 @@ class Capture:
                 cap.set(cv2.CAP_PROP_FRAME_WIDTH, WIDTH)
                 cap.set(cv2.CAP_PROP_FRAME_HEIGHT, HEIGHT)
             return cap
-        options = [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, OPEN_TIMEOUT_MS, cv2.CAP_PROP_READ_TIMEOUT_MSEC, READ_TIMEOUT_MS]
+        rtsp = kind == 'network' and target.lower().startswith('rtsp://')
+        options = [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, RTSP_TIMEOUT_MS if rtsp else OPEN_TIMEOUT_MS,
+                   cv2.CAP_PROP_READ_TIMEOUT_MSEC, RTSP_TIMEOUT_MS if rtsp else READ_TIMEOUT_MS]
         return cv2.VideoCapture(target, cv2.CAP_FFMPEG, options)
 
     def _read(self):
@@ -200,25 +261,26 @@ class Capture:
                             return
                         next_frame = max(next_frame+1/self.fps, monotonic())
                     if cap is None:
-                        pixels = synthetic(number+1)
+                        pixels, native, rect, size = synthetic(number+1), None, None, None
                     else:
                         ok, image = cap.read()
                         if not ok:
                             if kind == 'file' and not rewound and number > 0 and self.spec.get('loop') and cap.set(cv2.CAP_PROP_POS_FRAMES, 0):
                                 rewound = True
+                                with self._lock:
+                                    self._epoch += 1
+                                    self._frames.clear()
                                 continue
                             message = 'Playback ended.' if kind == 'file' else 'The source stopped sending frames.'
                             break
                         rewound = False
-                        pixels = normalize(image)
+                        pixels, native, rect, size = prepare(image)
                     if self._stop.is_set() or self.paused:
                         continue
                     number += 1
                     pixels.flags.writeable = False
-                    frame = Frame(number, time_ns()//1_000_000, pixels, self.generation)
                     with self._lock:
-                        self._latest = frame
-                        self._frames.append(frame)
+                        self._append(Frame(number, time_ns()//1_000_000, pixels, self.generation, native, rect, size, self._epoch))
                         self.reconnecting = False
                         self.error = None
                     connected = True

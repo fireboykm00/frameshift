@@ -45,13 +45,13 @@ export function isKey(value: unknown): value is FrameKey {
 }
 
 export function isFrame(value: unknown): value is FrameInfo {
-  return record(value) && integer(value.width, 1, 4096) && integer(value.height, 1, 2160)
+  return record(value) && integer(value.width, 1, 4096) && integer(value.height, 1, 4096)
     && integer(value.capturedAt, 0, Number.MAX_SAFE_INTEGER) && isKey(value)
 }
 
 export function isBox(value: unknown): value is Box {
-  return record(value) && integer(value.x, 0, 4095) && integer(value.y, 0, 2159)
-    && integer(value.width, 1, 4096) && integer(value.height, 1, 2160)
+  return record(value) && integer(value.x, 0, 4095) && integer(value.y, 0, 4095)
+    && integer(value.width, 1, 4096) && integer(value.height, 1, 4096)
 }
 
 export function isFilters(value: unknown): value is Filters {

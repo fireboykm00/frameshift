@@ -109,6 +109,26 @@ def test_recording_rolls_and_finalizes_at_25_fps(tmp_path, monkeypatch):
             clip.release()
 
 
+@pytest.mark.skipif(not shutil.which('ffmpeg'), reason='FFmpeg is not installed')
+def test_recording_counts_repeated_source_samples(tmp_path):
+    vault = Vault(tmp_path)
+    writer = recorder.Recorder(vault)
+    image = np.full((48, 64, 3), 115, np.uint8)
+    writer.start(image, 'Source', mode='original', frame_key=('same', 1))
+    try:
+        deadline = time.monotonic() + 4
+        while time.monotonic() < deadline and writer.state['phase'] == 'starting':
+            time.sleep(.02)
+        assert writer.state['phase'] == 'recording'
+        time.sleep(.17)
+    finally:
+        writer.stop()
+    item, = vault.list()['recordings']
+    assert item['mode'] == 'original'
+    assert item['framesWritten'] >= 3
+    assert item['repeatedFrames'] == item['framesWritten'] - 1
+
+
 def test_encoder_start_failure_cleans_up_stage(tmp_path, monkeypatch):
     monkeypatch.setenv('FRAMESHIFT_FFMPEG', str(tmp_path / 'not-installed'))
     vault = Vault(tmp_path)

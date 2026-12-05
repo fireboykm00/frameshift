@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { isVaultList, type VaultList } from '../../contracts/product.ts'
 import { checked, message, mutation, request } from './api.ts'
 import { Dialog } from './Dialog.tsx'
+import { detailMethodLabel, recordingModeLabel, recordingStatsLabel } from './qualityLabels.ts'
 
 type Kind = 'snapshots' | 'recordings'
 type ItemRef = { kind: Kind; id: string; source: string }
@@ -80,7 +81,7 @@ export function Vault({ initialTab }: { initialTab: Kind }) {
 
   return <main className="vault" aria-labelledby="vault-title">
     <div className="intro">
-      <div><h1 id="vault-title" tabIndex={-1}>Recordings vault</h1><p>Review saved comparisons and enhanced video recorded on this device.</p></div>
+      <div><h1 id="vault-title" tabIndex={-1}>Recordings vault</h1><p>Review saved comparisons and video recorded on this device.</p></div>
       {list && <div className="storage">
         <div><strong>Local storage</strong><span>{bytes(list.usedBytes)} / {bytes(list.quotaBytes)}</span></div>
         {list.quotaBytes > 0 && <progress aria-label="Vault storage used" max={list.quotaBytes} value={list.usedBytes} />}
@@ -95,8 +96,8 @@ export function Vault({ initialTab }: { initialTab: Kind }) {
         <button type="button" disabled={loading} onClick={refresh}>Refresh</button>
       </div>
       <div className="vault-section-heading">
-        <h2 id="vault-list-title">{kind === 'snapshots' ? 'Paired detail snapshots' : 'Enhanced recordings'}</h2>
-        <p>{kind === 'snapshots' ? 'The source preview, raw crop, enhanced crop and metadata are stored together.' : 'Play or download saved MP4 segments. The live Original toggle does not change what is recorded.'}</p>
+        <h2 id="vault-list-title">{kind === 'snapshots' ? 'Detail snapshots' : 'Saved recordings'}</h2>
+        <p>{kind === 'snapshots' ? 'Each snapshot includes the original detail, enhanced output and metadata. AI output is saved separately when available.' : 'Play or download saved MP4 segments. Recording mode is independent of the live preview.'}</p>
       </div>
       {notice && <p className="vault-message" role="status">{notice}</p>}
       {loadError && <p className="vault-message error" role="alert">{loadError} Use Refresh to try again.</p>}
@@ -107,34 +108,43 @@ export function Vault({ initialTab }: { initialTab: Kind }) {
         <a className="link-button" href="#live">Go to Live</a>
       </div>}
       {kind === 'snapshots' && list && list.snapshots.length > 0 && <div className="snapshot-list">
-        {list.snapshots.map(item => <article key={item.id} className="snapshot-row">
-          <div className="pair vault-pair">
-            <figure><a href={asset(kind, item.id, 'original_preview.png')} target="_blank" rel="noreferrer" aria-label="Open original preview">
-              <img loading="lazy" src={asset(kind, item.id, 'original_preview.png')} alt="Original preview" /></a><figcaption>Original preview</figcaption></figure>
-            <figure><a href={asset(kind, item.id, 'enhanced.png')} target="_blank" rel="noreferrer" aria-label="Open enhanced crop">
-              <img loading="lazy" src={asset(kind, item.id, 'enhanced.png')} alt="Enhanced crop" /></a><figcaption>Enhanced crop</figcaption></figure>
+        {list.snapshots.map(item => {
+          const enhancedLabel = item.aiAsset || item.method ? 'CPU' : item.aiUsed ? 'AI (legacy)' : 'Enhanced'
+          const images = [{ name: 'original_preview.png', label: 'Original' }, { name: 'enhanced.png', label: enhancedLabel },
+            ...(item.aiAsset ? [{ name: 'ai.png', label: 'AI' }] : [])]
+          return <article key={item.id} className="snapshot-row">
+          <div className={`pair vault-pair${item.aiAsset ? ' vault-three' : ''}`}>
+            {images.map(({ name, label }) => <figure key={name}>
+              <a href={asset(kind, item.id, name)} target="_blank" rel="noreferrer" aria-label={`Open ${label} detail`}>
+                <img loading="lazy" src={asset(kind, item.id, name)} alt={`${label} detail`} />
+              </a><figcaption>{label}</figcaption>
+            </figure>)}
           </div>
           <div className="snapshot-info">
             <h3>{item.source}</h3>
             <p><time dateTime={new Date(item.createdAt).toISOString()}>{date.format(item.createdAt)}</time> · Frame {item.frame.frame}</p>
             <p className="snapshot-facts">{item.box.width} × {item.box.height} px · {item.scale}× · {item.framesUsed} {item.framesUsed === 1 ? 'frame' : 'frames'} used · {bytes(item.sizeBytes)}</p>
-            {'aiUsed' in item && item.aiUsed === true && <p className="ai-warning">AI Zoom can introduce details not present in the source.</p>}
+            {item.method && <p>CPU method: {detailMethodLabel(item.method)}</p>}
+            {item.modelSha256 && <details className="model-hash"><summary>Model SHA-256</summary><code>{item.modelSha256}</code></details>}
+            {(item.aiAsset || item.aiUsed) && <p className="ai-warning">AI Zoom can introduce details not present in the source.</p>}
             <div className="asset-actions">
               <a href={asset(kind, item.id, 'original_preview.png')} target="_blank" rel="noreferrer">Original preview</a>
               <a href={`${asset(kind, item.id, 'raw_crop.png')}?download=1`}>Raw crop</a>
-              <a href={`${asset(kind, item.id, 'enhanced.png')}?download=1`}>Enhanced crop</a>
+              <a href={`${asset(kind, item.id, 'enhanced.png')}?download=1`}>{enhancedLabel} crop</a>
+              {item.aiAsset && <a href={`${asset(kind, item.id, 'ai.png')}?download=1`}>AI crop</a>}
               <a href={asset(kind, item.id, 'meta.json')} target="_blank" rel="noreferrer">Metadata</a>
               <button className="danger-quiet" onClick={() => askToDelete({ kind, id: item.id, source: item.source })}>Delete</button>
             </div>
           </div>
-        </article>)}
+        </article>})}
       </div>}
       {kind === 'recordings' && list && list.recordings.length > 0 && <div role="region" aria-label="Saved recording segments" tabIndex={0} className="recordings-scroll">
         <table>
-          <thead><tr><th scope="col">Recorded</th><th scope="col">Source</th><th scope="col">Duration</th><th scope="col">Size</th><th scope="col">Actions</th></tr></thead>
+          <thead><tr><th scope="col">Recorded</th><th scope="col">Source</th><th scope="col">Mode</th><th scope="col">Duration</th><th scope="col">Size</th><th scope="col">Actions</th></tr></thead>
           <tbody>{list.recordings.map(item => <tr key={item.id}>
             <td><time dateTime={new Date(item.createdAt).toISOString()}>{date.format(item.createdAt)}</time></td>
-            <td>{item.source}</td><td>{duration(item.durationMs)}</td><td>{bytes(item.sizeBytes)}</td>
+            <td>{item.source}</td><td>{item.mode ? recordingModeLabel(item.mode) : 'Unknown'}</td>
+            <td>{duration(item.durationMs)}{recordingStatsLabel(item) && <small className="recording-stats">{recordingStatsLabel(item)}</small>}</td><td>{bytes(item.sizeBytes)}</td>
             <td><div className="inline-actions">
               <button onClick={() => { setPlayError(false); setPlaying({ kind, id: item.id, source: item.source }) }}>Play</button>
               <a className="link-button" href={`${asset(kind, item.id, 'recording.mp4')}?download=1`}>Download MP4</a>
