@@ -14,6 +14,12 @@ Multi-frame mode estimates translation using ECC. Before merging, it rejects unr
 
 The merge is native-resolution denoising, followed by interpolation for display. FrameShift does not claim measurable optical super-resolution, reconstruction of illegible text, or forensic identification.
 
+## Studio Look
+
+Studio Look is a separate creative rendition of the CPU still, not a reconstruction or the AI output. It grades the enlarged crop in float Oklab: selective vibrance favors muted blues, greens and reds; a hue-based guard limits the effect on skin-like colors without detecting people; split-toning acts on colored shadows and midtones. Lightness-only texture enhancement is masked away from flat areas and hard edges. Chroma is softly compressed along constant-lightness, constant-hue rays near the sRGB boundary rather than hard-clipping channels. It does not synthesize details or recover information already clipped in the source.
+
+Studio operates only on a pinned detail result. It does not alter capture, live preview, recording, or the existing Original, CPU and AI renders. The Vault saves a separate `studio.png` with its preset version in `meta.json`.
+
 ## AI Zoom
 
 The optional CPU-only ONNX model receives a lightly restored **native-size** input, with no CLAHE or presharpening. Fixed-shape models use reflection padding or overlapping tile context instead of distorting crops. The adapter trims context, stitches the result, and resizes once only if the requested enlargement differs from the model's output. AI is separate from Original and CPU; inference failure leaves the CPU result available. AI output can change real edges and invent textures. The Vault stores it separately and includes the exact model SHA-256.

@@ -129,6 +129,10 @@ Use a **data-capable USB cable**. On supported models, unlock the phone, tap the
 
 ## App controls
 
+**Studio Look (snapshots):** Inspect a detail, then select **Studio** to compare a more colorful creative edit against **Original**. Choose **Side by side** or **Wipe**. **Save snapshot** keeps Studio, CPU and Original together, plus AI if it was used. In **Vault → Snapshots**, choose **Download Studio PNG**. Studio doesn't change the live feed or recordings and doesn't need AI Zoom.
+
+**Full-screen viewing:** Click an image in the Detail Inspector or the Vault. In **Wipe**, use the expand button beside **1:1**. The viewer fills the browser window and can switch between the available image versions. Select **Fullscreen** to hide browser chrome where supported. Select **Close** or press **Esc** to return.
+
 | Control | Where to find it and what it does |
 | --- | --- |
 | **Original / Enhanced** | Above **Live preview**. Original bypasses the preview filters; Enhanced uses the sliders below, independently of the detail and recording choices. |
@@ -144,7 +148,7 @@ These processing choices are in the app and don't require a restart. Detail and 
 
 ## Recordings and snapshots
 
-- **Save snapshot** saves the inspected frame's `raw_crop.png`, enlarged `original_preview.png`, CPU `enhanced.png`, `ai.png` only when AI was used successfully, and metadata. In **Vault → Snapshots**, compare/download them. The crop uses decoded inspection pixels, not the scaled preview. It is limited to 320×320 inspection pixels; very large inputs can be downscaled for inspection. Keep the camera's original recording or source file separately.
+- **Save snapshot** saves the inspected frame's `raw_crop.png`, enlarged `original_preview.png`, CPU `enhanced.png`, `studio.png`, `ai.png` only when AI was used successfully, and metadata. In **Vault → Snapshots**, compare/download them. The crop uses decoded inspection pixels, not the scaled preview. It is limited to 320×320 inspection pixels; very large inputs can be downscaled for inspection. Keep the camera's original recording or source file separately.
 - To test playback, choose **Original quality → Start recording**, wait about 10 seconds, choose **Stop recording**, then **Vault → Recordings → Play**. Original quality bypasses enhancements but is still a **silent, re-encoded MP4**, not a bitstream copy. Enhanced records the filtered preview even if you're viewing Original. With FFmpeg, recordings are H.264 and split into roughly five-minute segments. Repeated frames may be reported if the recorder needed to maintain playback cadence.
 - The Vault persists at `~/.local/share/frameshift` on both platforms, or `$XDG_DATA_HOME/frameshift` when set. The 10 GiB quota stops writes rather than deleting old media. Download or delete explicitly from the Vault. Before changing machines, stop FrameShift and back up the whole data directory. Do not share a writable Vault between running instances.
 

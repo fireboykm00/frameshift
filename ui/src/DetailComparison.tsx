@@ -1,12 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { ExpandIcon, SnapshotViewer, type ViewerImage } from './SnapshotViewer.tsx'
+import { paint } from './pixels.ts'
 
-export type DetailVariant = { label: 'CPU' | 'AI'; pixels: ArrayBuffer }
-
-export function paint(canvas: HTMLCanvasElement, pixels: ArrayBuffer, width: number, height: number) {
-  if (canvas.width !== width) canvas.width = width
-  if (canvas.height !== height) canvas.height = height
-  canvas.getContext('2d')?.putImageData(new ImageData(new Uint8ClampedArray(pixels), width, height), 0, 0)
-}
+export type DetailVariant = { label: 'CPU' | 'AI' | 'Studio'; pixels: ArrayBuffer }
 
 function CropCanvas({ label, width, height, pixels }: { label: string; width: number; height: number; pixels: ArrayBuffer }) {
   const ref = useRef<HTMLCanvasElement>(null)
@@ -16,16 +12,18 @@ function CropCanvas({ label, width, height, pixels }: { label: string; width: nu
   return <canvas ref={ref} aria-label={`${label} detail`} />
 }
 
-export function DetailComparison({ original, cpu, ai, width, height }: {
-  original: ArrayBuffer; cpu: DetailVariant; ai: DetailVariant | undefined; width: number; height: number
+export function DetailComparison({ original, cpu, ai, studio, width, height }: {
+  original: ArrayBuffer; cpu: DetailVariant; ai: DetailVariant | undefined; studio: DetailVariant | undefined; width: number; height: number
 }) {
   const wipeViewport = useRef<HTMLDivElement>(null)
-  const [target, setTarget] = useState<'CPU' | 'AI'>()
+  const [target, setTarget] = useState<DetailVariant['label']>()
+  const [open, setOpen] = useState<{ images: ViewerImage[]; initial: ViewerImage['name'] }>()
   const [wipe, setWipe] = useState(false)
   const [position, setPosition] = useState(50)
   const [actualSize, setActualSize] = useState(false)
   const [pixelRatio, setPixelRatio] = useState(() => window.devicePixelRatio || 1)
-  const variant = target === 'CPU' ? cpu : ai ?? cpu
+  const variants = [cpu, ...(ai ? [ai] : []), ...(studio ? [studio] : [])]
+  const variant = variants.find(item => item.label === target) ?? ai ?? cpu
   const style = {
     '--detail-width': `${width / pixelRatio}px`, '--detail-height': `${height / pixelRatio}px`,
     '--fitted-width': `${130 * width / height}px`, '--wipe-position': `${position}%`, aspectRatio: `${width} / ${height}`,
@@ -64,10 +62,21 @@ export function DetailComparison({ original, cpu, ai, width, height }: {
     return <CropCanvas label={label} pixels={pixels} width={width} height={height} />
   }
 
-  function panel(label: string, pixels: ArrayBuffer) {
+  function openViewer(label: DetailVariant['label'] | 'Original', opener: HTMLButtonElement) {
+    const name = (value: typeof label): ViewerImage['name'] => value === 'Studio' ? 'Studio Look' : value
+    const images: ViewerImage[] = [{ name: 'Original', pixels: original, width, height },
+      ...variants.map(item => ({ name: name(item.label), pixels: item.pixels, width, height }))]
+    opener.focus({ preventScroll: true })
+    setOpen({ images, initial: name(label) })
+  }
+
+  function panel(label: DetailVariant['label'] | 'Original', pixels: ArrayBuffer) {
     return <figure>
       <div className="crop-viewport" role={actualSize ? 'region' : undefined} aria-label={actualSize ? `${label} pixels` : undefined} tabIndex={actualSize ? 0 : undefined}>
-        <div className="crop-image" style={style}>{crop(label, pixels)}</div>
+        <button className="crop-image snapshot-trigger" type="button" style={style}
+          aria-label={`Open ${label} snapshot in viewer`} onClick={event => openViewer(label, event.currentTarget)}>
+          {crop(label, pixels)}<span className="snapshot-expand"><ExpandIcon /></span>
+        </button>
       </div>
       <figcaption>{label}</figcaption>
     </figure>
@@ -75,15 +84,19 @@ export function DetailComparison({ original, cpu, ai, width, height }: {
 
   return <>
     <div className="comparison-tools">
-      {ai && <div className="switcher" role="group" aria-label="Compare Original with">
-        <button type="button" aria-pressed={variant.label === 'CPU'} onClick={() => setTarget('CPU')}>CPU</button>
-        <button type="button" aria-pressed={variant.label === 'AI'} onClick={() => setTarget('AI')}>AI</button>
+      {variants.length > 1 && <div className="switcher" role="group" aria-label="Compare Original with">
+        {variants.map(item => <button key={item.label} type="button" aria-pressed={variant.label === item.label}
+          onClick={() => setTarget(item.label)}>{item.label}</button>)}
       </div>}
       <div className="switcher" role="group" aria-label="Comparison layout">
         <button type="button" aria-pressed={!wipe} onClick={() => setWipe(false)}>Side by side</button>
         <button type="button" aria-pressed={wipe} onClick={() => setWipe(true)}>Wipe</button>
       </div>
-      <button type="button" aria-label="1:1 output pixels" aria-pressed={actualSize} className="pixel-toggle" onClick={() => setActualSize(value => !value)}>1:1</button>
+      <div className="comparison-view-actions">
+        <button type="button" aria-label="1:1 output pixels" aria-pressed={actualSize} className="pixel-toggle" onClick={() => setActualSize(value => !value)}>1:1</button>
+        {wipe && <button type="button" className="pixel-toggle" aria-label="Open snapshot viewer" title="Open snapshot viewer"
+          onClick={event => openViewer(variant.label, event.currentTarget)}><ExpandIcon /></button>}
+      </div>
     </div>
     <div className={actualSize ? 'actual-size' : undefined}>
       {wipe ? <figure>
@@ -99,5 +112,7 @@ export function DetailComparison({ original, cpu, ai, width, height }: {
     </div>
     {wipe && <input className="wipe-slider" type="range" aria-label="Wipe position" aria-valuetext={`${position}% Original`} min="0" max="100" value={position} onChange={event => setPosition(event.currentTarget.valueAsNumber)} />}
     {actualSize && <p className="pixel-note">One output pixel per screen pixel. Scroll to see more.</p>}
+    {variant.label === 'Studio' && <p className="studio-note"><strong>Studio Look.</strong> A creative color grade. Original colors are preserved in the source.</p>}
+    {open && <SnapshotViewer {...open} close={() => setOpen(undefined)} />}
   </>
 }

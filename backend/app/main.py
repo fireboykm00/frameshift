@@ -26,6 +26,7 @@ from .capture import Capture, devices, prepare
 from .enhance import enhance
 from .recorder import Recorder, ffmpeg_executable, recording_codec
 from .upscaler import compare_detail
+from .studio import STUDIO_PRESET, studio_look
 from .vault import Vault
 
 PRESETS = json.loads(Path(__file__).with_name('presets.json').read_text(encoding='utf-8'))
@@ -590,6 +591,9 @@ def roi(value, frame, exact):
 def zoom(value, retain=True):
     started = time.monotonic()
     exact = 'token' in value
+    studio_requested = value.get('studio', False)
+    if type(studio_requested) is not bool or (studio_requested and not exact):
+        bad(400, 'Studio Look requires a pinned frame.')
     with ws.lock:
         if exact:
             token = value.get('token')
@@ -619,6 +623,7 @@ def zoom(value, retain=True):
         past = [other for other in neighbors if other.number < frame.number]
         detail = compare_detail(frame, past[-(count-1):] if count > 1 else [], box, filters,
                                 'single' if mode == 'single' else 'multi', scale)
+        studio = studio_look(detail.enhanced, scale) if studio_requested else None
         if mode == 'mfsr_ai':
             if model_ready():
                 from .upscaler_onnx import upscale_with_info
@@ -633,6 +638,7 @@ def zoom(value, retain=True):
     identifier = str(uuid4())
     source_frame = frame_info(frame, inspection=True)
     outcome = dict(method=detail.method, coverage=round(detail.coverage, 4), pipelineVersion=PIPELINE_VERSION,
+                   **({'studioPreset': STUDIO_PRESET} if studio is not None else {}),
                    **({'modelSha256': info['sha256'], 'modelName': info['name']} if info else {}),
                    **({'aiError': ai_error} if ai_error else {}))
     with ws.lock:
@@ -640,13 +646,14 @@ def zoom(value, retain=True):
             bad(409, 'The source changed. Select a fresh frame.')
         if retain:
             remember(ws.results, identifier, (source_frame, source, box, filters, detail.frames_used, detail.raw,
-                     detail.baseline, detail.enhanced, ai, outcome), 600)
+                     detail.baseline, detail.enhanced, ai, studio, outcome), 600)
             ws.last_result = identifier
     elapsed = round((time.monotonic()-started)*1000,1)
     if exact:
         return binary({**frame_info(frame), **outcome, 'sourceFrame': source_frame, 'box': box, 'scale': scale,
                        'framesUsed': detail.frames_used, 'resultId': identifier, 'aiUsed': ai is not None,
-                       'processingMs': elapsed}, detail.baseline, detail.enhanced, *(() if ai is None else (ai,)))
+                       'processingMs': elapsed}, detail.baseline, detail.enhanced,
+                      *(image for image in (ai, studio) if image is not None))
     return dict(raw_crop_b64=png(detail.baseline), enhanced_crop_b64=png(ai if ai is not None else detail.enhanced),
                  source_box_px=list(box.values()), **({'result_id': identifier} if retain else {}),
                  output_size_px=[box['width']*scale, box['height']*scale], frames_aligned=detail.frames_used,
@@ -674,8 +681,9 @@ async def save(request: Request):
     if note is not None and (not isinstance(note, str) or len(note) > 1000):
         bad(400, 'A note can contain up to 1000 characters.')
     try:
-        *pair, ai, outcome = result[1]
-        return await asyncio.to_thread(ws.vault.save_pair, *pair, note=note, ai_used=ai is not None, ai=ai, outcome=outcome)
+        *pair, ai, studio, outcome = result[1]
+        return await asyncio.to_thread(ws.vault.save_pair, *pair, note=note, ai_used=ai is not None, ai=ai,
+                                       studio=studio, outcome=outcome)
     except (OSError, ValueError) as exc:
         bad(507, str(exc))
 
@@ -736,8 +744,7 @@ def delete(kind: str, identifier: str):
 @app.api_route('/api/vault/{kind}/{identifier}/{name}', methods=['GET', 'HEAD'])
 @app.api_route('/storage/{kind}/{identifier}/{name}', methods=['GET', 'HEAD'])
 def asset(kind: str, identifier: str, name: str, download: str | None = None):
-    allowed = {'snapshots': {'raw_crop.png', 'original_preview.png', 'enhanced.png', 'ai.png', 'meta.json'}, 'recordings': {'recording.mp4', 'meta.json'}}
-    path = ws.vault.asset(kind, identifier, name) if uuid_ok(identifier) and name in allowed.get(kind, ()) else None
+    path = ws.vault.asset(kind, identifier, name) if uuid_ok(identifier) else None
     if not path:
         bad(404, 'Saved media is not available.')
     return FileResponse(path, filename=name if download is not None else None)

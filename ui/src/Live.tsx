@@ -5,12 +5,13 @@ import { fit, sourcePoint, type Point } from '../../engine/geometry.ts'
 import { checked, message, mutation, recorderActive, request } from './api.ts'
 import { SourceConnector, SourceIcon, sourceNames, type Choice } from './SourceConnector.tsx'
 import { cameraError, type BrowserCamera } from './browserCamera.ts'
-import { DetailComparison, paint, type DetailVariant } from './DetailComparison.tsx'
+import { DetailComparison, type DetailVariant } from './DetailComparison.tsx'
+import { paint } from './pixels.ts'
 import { detailMethodLabel, recordingModeLabel, recordingStatsLabel } from './qualityLabels.ts'
 
 type Selection = { info: PreviewFrame; box: Box; pin: Promise<string | null> }
 type Scale = 2 | 3 | 4
-type Comparison = { selection: Selection; meta: ZoomResult; original: ArrayBuffer; cpu: DetailVariant; ai?: DetailVariant; mode: ZoomMode }
+type Comparison = { selection: Selection; meta: ZoomResult; original: ArrayBuffer; cpu: DetailVariant; ai?: DetailVariant; studio?: DetailVariant; mode: ZoomMode }
 type ZoomMode = 'single' | 'multi' | 'mfsr_ai'
 type Adjustment = { filters: Filters; original: boolean; preset?: Preset }
 
@@ -302,7 +303,7 @@ export function Live({ visible }: { visible: boolean }) {
     try {
       const token = await value.pin
       if (!token || version !== zoomVersion.current) return
-      const response = await mutation('/zoom/enhance', { token, key: { generation: value.info.generation, frame: value.info.frame }, box: value.box, mode: requestedMode, scale: requestedScale })
+      const response = await mutation('/zoom/enhance', { token, key: { generation: value.info.generation, frame: value.info.frame }, box: value.box, mode: requestedMode, scale: requestedScale, studio: true })
       const meta = header(response)
       if (!isZoomResult(meta) || meta.scale !== requestedScale || !sameFrame(meta, value.info)
         || meta.capturedAt !== value.info.capturedAt || meta.width !== value.info.width || meta.height !== value.info.height) {
@@ -310,11 +311,13 @@ export function Live({ visible }: { visible: boolean }) {
       }
       const pixels = await response.arrayBuffer()
       const split = meta.box.width * meta.box.height * requestedScale ** 2 * 4
-      if (pixels.byteLength !== split * (meta.aiUsed ? 3 : 2)) throw new Error('Incomplete comparison. Inspect the detail again.')
+      const studioOffset = (meta.aiUsed ? 3 : 2) * split
+      if (pixels.byteLength !== studioOffset + (meta.studioPreset ? split : 0)) throw new Error('Incomplete comparison. Inspect the detail again.')
       if (version !== zoomVersion.current) return
       setComparison({ selection: value, meta, original: pixels.slice(0, split), mode: requestedMode,
         cpu: { label: 'CPU', pixels: pixels.slice(split, split * 2) },
-        ...(meta.aiUsed ? { ai: { label: 'AI', pixels: pixels.slice(split * 2) } as const } : {}) })
+        ...(meta.aiUsed ? { ai: { label: 'AI', pixels: pixels.slice(split * 2, studioOffset) } as const } : {}),
+        ...(meta.studioPreset ? { studio: { label: 'Studio', pixels: pixels.slice(studioOffset) } as const } : {}) })
       updateSelection(null)
       if (moveFocus) inspectHeading.current?.focus({ preventScroll: true })
     } catch (reason) {
@@ -594,7 +597,7 @@ export function Live({ visible }: { visible: boolean }) {
             {!aiReady && <span id="ai-unavailable" className="mode-note">AI Zoom unavailable. Check the startup output.</span>}
           </div>
           {comparison && result && sourceFrame && method ? <div className="comparison">
-            <DetailComparison original={comparison.original} cpu={comparison.cpu} ai={comparison.ai} width={result.box.width * result.scale} height={result.box.height * result.scale} />
+            <DetailComparison original={comparison.original} cpu={comparison.cpu} ai={comparison.ai} studio={comparison.studio} width={result.box.width * result.scale} height={result.box.height * result.scale} />
             {comparison.ai && <p className="ai-warning">AI Zoom can introduce details not present in the source. Compare with Original.</p>}
             {!comparison.ai && (result.aiError || comparison.mode === 'mfsr_ai') && <p className="ai-warning" role="status">{result.aiError || 'AI output is unavailable.'}{!result.aiError?.includes('Showing the CPU result.') && ' Showing the CPU result.'}</p>}
             <dl><div><dt>CPU method</dt><dd>{detailMethodLabel(method)}</dd></div>
@@ -607,6 +610,7 @@ export function Live({ visible }: { visible: boolean }) {
               <button type="button" className="primary" disabled={pending || save?.state === 'saving' || saved?.state === 'saved'} onClick={() => void saveSnapshot(comparison)}>
                 {saved?.state === 'saving' ? 'Saving…' : saved?.state === 'saved' ? 'Snapshot saved' : 'Save snapshot'}</button>
               {saved?.state === 'saved' && <span role="status"><a href="#vault">View in Vault</a></span>}
+              {saved?.state !== 'saved' && comparison.studio && <span className="mode-note">Includes Studio Look and Original</span>}
             </div>
             {saved?.state === 'failed' && <p className="stage-error error" role="alert">{saved.message}</p>}
           </div> : <div className="empty"><div className="empty-mark" aria-hidden="true" /><strong>No detail selected</strong>

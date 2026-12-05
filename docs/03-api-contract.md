@@ -95,6 +95,8 @@ Returns live telemetry polled every 2 seconds by the top status bar (or pushed v
 ## 3. Tier-2 Zoom & Enhance Endpoints
 
 ### `POST /api/zoom/enhance`
+
+Pinned binary requests may set `"studio": true`. When `studioPreset` is present in `X-FrameShift`, one Studio RGBA crop with the same dimensions follows Original, CPU, and optional AI, in that order. The normalized JSON and WebSocket forms do not request Studio.
 Processes a user-drawn zoom box from up to eight decoded frames. For the browser, `/api/pin` takes `{generation, frame}` and returns a token for the displayed frame. Pass `{token, key:{generation,frame}, box:{x,y,width,height}, scale, mode}` to zoom using preview coordinates. `/api/preview` supplies the active `contentBox` inside the preview. The zoom header uses the original preview frame identity, with `sourceFrame` and `box` describing the native crop. The body contains consecutive RGBA buffers: Original, CPU, and AI only when `aiUsed` is true. Missing or incompatible AI falls back to CPU with `aiError`. `coverage` is the fraction of native crop pixels where neighboring observations contributed; it is not a confidence score for the image.
 ```json
 // Request (normalized 0.0 .. 1.0 coordinates relative to video frame)
@@ -134,7 +136,7 @@ Start with `{ "mode": "enhanced" }` (default) or `{ "mode": "original" }` (decod
 
 ### `POST /api/snapshots/save`
 Saves a paired image bundle plus metadata. Use `{ "resultId": "…", "note": "…" }` to save the exact reviewed result; normalized ROI params also work and generate a new comparison. The normalized zoom response returns `result_id`; the pinned binary response returns `resultId` in its `X-FrameShift` header. Notes are optional.
-New bundles store native `raw_crop.png`, `original_preview.png`, CPU `enhanced.png`, and optional `ai.png`. `meta.json` records the pipeline version, method, fusion coverage, and model SHA-256 when AI ran.
+New bundles store native `raw_crop.png`, `original_preview.png`, CPU `enhanced.png`, and optional `ai.png` and `studio.png`. `meta.json` records the pipeline version, method, fusion coverage, model SHA-256 when AI ran, and `studioPreset` when Studio Look was rendered.
 
 ### `GET /api/vault/recordings` & `GET /api/vault/snapshots`
 Lists saved MP4 segments and paired zoom snapshot bundles sorted newest-first, with direct static download/preview URLs under `/storage/recordings/...` and `/storage/snapshots/...`.

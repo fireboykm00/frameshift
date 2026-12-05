@@ -19,11 +19,11 @@ export type ProductHealth = {
 export type PreviewFrame = FrameInfo & { original: boolean; revision: number; contentBox?: Box }
 export type ZoomResult = FrameInfo & {
   sourceFrame?: FrameInfo; box: Box; scale: number; framesUsed: number; resultId: string
-  aiUsed?: boolean; method?: DetailMethod; coverage?: number; aiError?: string; processingMs?: number
+  aiUsed?: boolean; method?: DetailMethod; coverage?: number; aiError?: string; processingMs?: number; studioPreset?: string
 }
 export type SnapshotItem = {
   id: string; createdAt: number; source: string; frame: FrameInfo; box: Box; filters: Filters
-  scale: number; framesUsed: number; sizeBytes: number; aiUsed?: boolean; aiAsset?: boolean; method?: DetailMethod; modelSha256?: string
+  scale: number; framesUsed: number; sizeBytes: number; aiUsed?: boolean; aiAsset?: boolean; method?: DetailMethod; modelSha256?: string; studioPreset?: string
 }
 export type RecordingItem = RecordingStats & { id: string; createdAt: number; source: string; durationMs: number; sizeBytes: number; mode?: RecordingMode }
 export type VaultList = { snapshots: SnapshotItem[]; recordings: RecordingItem[]; usedBytes: number; quotaBytes: number }
@@ -74,14 +74,14 @@ export function isZoomResult(value: unknown): value is ZoomResult {
   const source = value.sourceFrame === undefined ? value : value.sourceFrame
   return isFrame(source) && sameFrame(source, value) && source.capturedAt === value.capturedAt && isCrop(value.box, source)
     && integer(value.scale, 1, 4) && integer(value.framesUsed, 1, 8) && isToken(value.resultId)
-    && optionalBoolean(value.aiUsed) && optionalMethod(value.method) && optionalLabel(value.aiError)
+    && optionalBoolean(value.aiUsed) && optionalMethod(value.method) && optionalLabel(value.aiError) && optionalLabel(value.studioPreset)
     && (value.coverage === undefined || bounded(value.coverage, 0, 1))
     && (value.processingMs === undefined || bounded(value.processingMs, 0, Number.MAX_SAFE_INTEGER))
 }
 export function isSnapshotItem(value: unknown): value is SnapshotItem {
   return record(value) && isToken(value.id) && count(value.createdAt) && label(value.source) && isFrame(value.frame)
     && isCrop(value.box, value.frame) && isFilters(value.filters) && integer(value.scale, 1, 4) && integer(value.framesUsed, 1, 8) && count(value.sizeBytes)
-    && optionalBoolean(value.aiUsed) && optionalBoolean(value.aiAsset) && optionalMethod(value.method)
+    && optionalBoolean(value.aiUsed) && optionalBoolean(value.aiAsset) && optionalMethod(value.method) && optionalLabel(value.studioPreset)
     && (value.modelSha256 === undefined || (typeof value.modelSha256 === 'string' && /^[a-f0-9]{64}$/i.test(value.modelSha256)))
 }
 export function isRecordingItem(value: unknown): value is RecordingItem {

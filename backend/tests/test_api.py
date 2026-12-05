@@ -116,6 +116,7 @@ def test_native_roi_maps_letterboxing_and_falls_back_without_ai(tmp_path, monkey
         assert item['scale'] == 1 and item['pipelineVersion'] == main.PIPELINE_VERSION and item['frame'] == zoom['sourceFrame']
         assert 'modelSha256' not in item and not item.get('aiAsset', False)
         assert client.get(f'/api/vault/snapshots/{item["id"]}/ai.png').status_code == 404
+        assert client.get(f'/api/vault/snapshots/{item["id"]}/studio.png').status_code == 404
 
 
 @pytest.mark.usefixtures('fixture_feed')
@@ -150,10 +151,25 @@ def test_exact_browser_frames_and_documented_api(tmp_path, monkeypatch):
         expected = synthetic(key['frame'])[33:57, 28:68]
         assert np.array_equal(decode('raw_crop')[..., :3], expected)
         assert comparison.content == decode('original_preview').tobytes() + decode('enhanced').tobytes()
-        second = client.post('/api/zoom/enhance', json={'token': pin.json()['token'], 'key': key, 'box': box, 'mode': 'single', 'scale': 3})
+        settings = {'token': pin.json()['token'], 'key': key, 'box': box, 'mode': 'single'}
+        assert client.post('/api/zoom/enhance', json={**settings, 'studio': 'true'}).status_code == 400
+        second = client.post('/api/zoom/enhance', json={**settings, 'studio': True})
         second_meta = json.loads(second.headers['x-frameshift'])
-        assert second_meta['scale'] == 3 and second_meta['frame'] == key['frame'] and second_meta['processingMs'] >= 0
-        assert len(second.content) == 2 * 40 * 24 * 3**2 * 4
+        assert second_meta['scale'] == 4 and second_meta['frame'] == key['frame'] and second_meta['processingMs'] >= 0
+        assert second_meta['studioPreset'] == main.STUDIO_PRESET and second.content.startswith(comparison.content)
+        studio_rgba = second.content[len(comparison.content):]
+        assert len(studio_rgba) == len(comparison.content) // 2 and studio_rgba != decode('enhanced').tobytes()
+        studio_saved = client.post('/api/snapshots/save', json={'resultId': second_meta['resultId']})
+        assert studio_saved.status_code == 201
+        studio_item = studio_saved.json()
+        studio_path = f'/api/vault/snapshots/{studio_item["id"]}'
+        assert studio_item['studioPreset'] == second_meta['studioPreset']
+        for name in ('raw_crop', 'original_preview', 'enhanced'):
+            assert client.get(f'{path}/{name}.png').content == client.get(f'{studio_path}/{name}.png').content
+        studio_download = client.get(f'{studio_path}/studio.png?download=1')
+        assert studio_download.headers['content-disposition'].startswith('attachment;')
+        bgr = cv2.imdecode(np.frombuffer(studio_download.content, np.uint8), cv2.IMREAD_COLOR)
+        assert cv2.cvtColor(bgr, cv2.COLOR_BGR2RGBA).tobytes() == studio_rgba
         raw_download = client.get(f'{path}/raw_crop.png?download=1')
         assert raw_download.headers['content-disposition'].startswith('attachment;')
         scaled = client.post('/api/zoom/enhance', json={'x':.1, 'y':.2, 'w':.15, 'h':.1, 'scale':2, 'mode':'mfsr', 'frames_to_fuse':3})
@@ -163,7 +179,7 @@ def test_exact_browser_frames_and_documented_api(tmp_path, monkeypatch):
             assert socket.receive_json()['source_type'] == 'synthetic'
         assert client.post('/api/zoom/enhance', json={'token':str(uuid4()),'key':key,'box':box}).status_code == 409
     with TestClient(main.app, base_url=origin) as client:
-        assert client.get('/api/vault').json()['snapshots'][0]['id'] == item['id']
+        assert {row['id'] for row in client.get('/api/vault').json()['snapshots']} == {item['id'], studio_item['id']}
         assert client.delete(path).status_code == 204
         assert client.get(f'{path}/enhanced.png').status_code == 404
 
@@ -176,6 +192,7 @@ def test_normalized_snapshot_and_zoom_socket(tmp_path, monkeypatch):
         while not client.get('/api/health').json()['connected'] and monotonic() < deadline:
             sleep(.025)
         roi = dict(x=.1, y=.2, w=.1, h=.1, scale=2, mode='single')
+        assert client.post('/api/zoom/enhance', json={**roi, 'studio': True}).status_code == 400
         with client.websocket_connect('ws://127.0.0.1:8000/ws/zoom') as socket:
             socket.send_json(roi)
             result = socket.receive_json()
