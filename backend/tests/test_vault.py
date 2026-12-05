@@ -47,6 +47,25 @@ def test_save_pair_preserves_pixels_and_metadata(tmp_path):
     assert vault.list()['usedBytes'] == 0
 
 
+def test_legacy_studio_bundle_keeps_both_pngs_and_original_metadata(tmp_path):
+    vault = Vault(tmp_path)
+    item = vault.save_pair(*comparison())
+    identifier = item['id']
+    meta = vault.asset('snapshots', identifier, 'meta.json')
+    enhanced = vault.asset('snapshots', identifier, 'enhanced.png').read_bytes()
+    studio = meta.parent / 'studio.png'
+    studio.write_bytes((meta.parent / 'original_preview.png').read_bytes())
+    recorded = json.dumps({**item, 'studioPreset': 'studio-v1', 'pipelineVersion': 'reference-v1'}).encode()
+    meta.write_bytes(recorded)
+
+    reopened = Vault(tmp_path)
+    listed = reopened.list()['snapshots'][0]
+    assert listed['id'] == identifier and listed['studioPreset'] == 'studio-v1'
+    assert reopened.asset('snapshots', identifier, 'studio.png').read_bytes() == studio.read_bytes()
+    assert reopened.asset('snapshots', identifier, 'enhanced.png').read_bytes() == enhanced
+    assert meta.read_bytes() == recorded
+
+
 def test_quota_does_not_publish_partial_snapshot(tmp_path):
     inputs = comparison()
     saved = Vault(tmp_path / 'reference').save_pair(*inputs)

@@ -1,5 +1,12 @@
 # FrameShift release notes
 
+## Unreleased — Enhanced
+
+- Enhanced is the default live preview and the only non-AI processed output. It adds strong, motion-aware luminance and color denoise and an Oklab grade across the full hue circle. Original recording still bypasses the grade.
+- Exposure, Contrast, and Denoise are visible by default. Adjust opens the Light, Color, Color Mixer, Effects, and Detail settings. Reset restores the full recipe.
+- Detail and Vault show Original, Enhanced, and optional AI, with fullscreen and lossless Enhanced PNG download. Older graded snapshots appear as Enhanced without changing any saved file.
+- OpenCL is selected only after a local speed and output check. The CPU path remains supported. See the pipeline documentation for measured throughput and the limits of the test.
+
 ## 0.2.0 — Mac and Linux test build
 
 - One `sh start.sh` command prepares the app, the pinned Real-ESRGAN model, and the CPU ONNX runtime. Inference starts only when **AI Zoom** is selected. If AI setup fails, the other modes remain usable.

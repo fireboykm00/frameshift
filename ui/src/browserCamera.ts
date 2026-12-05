@@ -44,6 +44,7 @@ export async function openCamera(deviceId: string, signal: AbortSignal) {
   const transfer = new AbortController()
   let timer: number | undefined
   let paused = false
+  let sending: Promise<Response> | undefined
   function stop() {
     transfer.abort()
     window.clearTimeout(timer)
@@ -73,7 +74,10 @@ export async function openCamera(deviceId: string, signal: AbortSignal) {
     signal.throwIfAborted()
     await video.play()
     const health = await checked(await send(), isHealth)
-    return { health, stop, pause: () => { paused = true }, resume: () => { paused = false }, run(onError: (reason: unknown) => void) {
+    return { health, stop, async pause() {
+      paused = true
+      await sending?.catch(() => undefined)
+    }, resume: () => { paused = false }, run(onError: (reason: unknown) => void) {
       let lastOk = performance.now()
       async function next() {
         if (transfer.signal.aborted) return
@@ -83,7 +87,8 @@ export async function openCamera(deviceId: string, signal: AbortSignal) {
         }
         const started = performance.now()
         try {
-          await send(health.generation)
+          sending = send(health.generation)
+          await sending
           lastOk = performance.now()
         } catch (reason) {
           if (!transfer.signal.aborted && (!stream.active || performance.now() - lastOk > 5500)) {
@@ -91,7 +96,7 @@ export async function openCamera(deviceId: string, signal: AbortSignal) {
             onError(reason)
             return
           }
-        }
+        } finally { sending = undefined }
         if (!transfer.signal.aborted) timer = window.setTimeout(() => void next(), Math.max(0, 67 - (performance.now() - started)))
       }
       void next()

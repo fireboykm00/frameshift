@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { paint } from './pixels.ts'
 
-type SnapshotName = 'Original' | 'CPU' | 'AI' | 'AI (legacy)' | 'Studio Look' | 'Enhanced'
+type SnapshotName = 'Original' | 'Enhanced' | 'AI'
 export type SavedViewerImage = { name: SnapshotName; url: string }
 export type ViewerImage = SavedViewerImage | { name: SnapshotName; pixels: ArrayBuffer; width: number; height: number }
 
@@ -83,8 +83,7 @@ export function SnapshotViewer({ images, initial, close }: {
       <div className="viewer-stage"><ViewerPhoto key={image.name} image={image} /></div>
       <footer className="viewer-caption">
         <strong>{image.name}</strong>
-        {image.name === 'Studio Look' && <span>Creative color edit</span>}
-        {(image.name === 'AI' || image.name === 'AI (legacy)') && <span>May introduce details not in the source</span>}
+        {image.name === 'AI' && <span>AI can introduce details not present in the source.</span>}
       </footer>
     </div>
   </dialog>

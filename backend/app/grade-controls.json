@@ -1,0 +1,32 @@
+{
+  "main": {
+    "exposure": ["Exposure", -2, 2, 0.05, 0.2],
+    "toneContrast": ["Contrast", -100, 100, 1, 18],
+    "denoise": ["Denoise", 0, 100, 1, 80]
+  },
+  "light": {
+    "highlights": ["Highlights", -100, 100, 1, -30],
+    "shadows": ["Shadows", -100, 100, 1, 24],
+    "whites": ["Whites", -100, 100, 1, 8],
+    "blacks": ["Blacks", -100, 100, 1, -12]
+  },
+  "color": {
+    "temperature": ["Temperature", -100, 100, 1, 0],
+    "tint": ["Tint", -100, 100, 1, 0],
+    "vibrance": ["Vibrance", -100, 100, 1, 65],
+    "saturation": ["Saturation", -100, 100, 1, 22]
+  },
+  "effects": {
+    "texture": ["Texture", -100, 100, 1, -8],
+    "clarity": ["Clarity", -100, 100, 1, 8],
+    "dehaze": ["Dehaze", -100, 100, 1, 0]
+  },
+  "detail": {
+    "colorDenoise": ["Color Denoise", 0, 100, 1, 75],
+    "sharpening": ["Sharpening", 0, 100, 1, 12]
+  },
+  "mixer": {
+    "Red": [26, 18], "Orange": [53, 6], "Yellow": [100, 18], "Green": [147, 35],
+    "Aqua": [199, 24], "Blue": [255, 30], "Purple": [294, 18], "Magenta": [337, 18]
+  }
+}

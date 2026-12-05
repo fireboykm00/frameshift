@@ -23,15 +23,19 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
 from .capture import Capture, devices, prepare
-from .enhance import enhance
+from .enhance import enhance, finish_grade
+from .grade import DEFAULT_DENOISE, GRADE_DEFAULTS, GRADE_RANGES
 from .recorder import Recorder, ffmpeg_executable, recording_codec
 from .upscaler import compare_detail
-from .studio import STUDIO_PRESET, studio_look
 from .vault import Vault
 
-PRESETS = json.loads(Path(__file__).with_name('presets.json').read_text(encoding='utf-8'))
+PRESETS = {
+    'natural': dict(GRADE_DEFAULTS, denoise=DEFAULT_DENOISE, brightness=1, contrast=.32, sharpen=0, autoWB=False),
+    'low-light': dict(GRADE_DEFAULTS, denoise=.94, brightness=1, contrast=.25, sharpen=0, autoWB=False,
+                      exposure=.45, shadows=38, blacks=-7, vibrance=54, saturation=17, colorDenoise=90),
+}
 DEFAULTS = PRESETS['natural']
-PIPELINE_VERSION = 'reference-v1'
+PIPELINE_VERSION = 'enhanced-v2'
 PIN_BYTES = 96 * 1024 ** 2
 DELIVERED_BYTES = 96 * 1024 ** 2
 DELIVERED_FRAMES = 32
@@ -106,6 +110,7 @@ class Workspace:
         self.frames = 0
         self.tier_ms = 0.
         self.rate = 0.
+        self.live_backend = None
         self.capture.start()
         self.thread = Thread(target=self.process, daemon=True, name='frameshift-live')
         self.thread.start()
@@ -136,7 +141,7 @@ class Workspace:
                      and previous.content_box == frame.content_box)
             history = previous.pixels if fresh else None
             try:
-                pixels = frame.pixels if bypass else enhance(frame.pixels, filters, history, content_rect=frame.content_box)
+                pixels = frame.pixels if bypass else self.enhance_live(frame, filters, history)
             except (cv2.error, ValueError):
                 continue
             previous = frame
@@ -153,6 +158,43 @@ class Workspace:
                 if not capture.paused and not capture.error:
                     self.recorder.push(frame.inspection if self.recorder.mode == 'original' else pixels,
                                        frame_key=(frame.generation, frame.number))
+
+    def enhance_live(self, frame, filters, history=None):
+        # Probe once on the processing thread, never the capture thread. Both
+        # paths remain available; UMat can transparently fall back per kernel.
+        def run(accelerated=False):
+            return enhance(frame.pixels, filters, history, content_rect=frame.content_box, accelerated=accelerated)
+
+        if self.live_backend == 'opencl':
+            try:
+                return run(True)
+            except (cv2.error, ValueError, RuntimeError):
+                self.live_backend = 'cpu'
+        if self.live_backend is None and frame.content_box[2] * frame.content_box[3] >= 64_000:
+            self.live_backend = 'cpu'
+            if os.getenv('FRAMESHIFT_OPENCL') != '0':
+                try:
+                    if cv2.ocl.useOpenCL() and cv2.ocl.Device_getDefault().type() & cv2.ocl.Device_TYPE_GPU:
+                        run()
+                        run(True)  # Exclude kernel compilation from comparison.
+                        start = time.perf_counter()
+                        candidate = run(True)
+                        gpu = time.perf_counter() - start
+                        start = time.perf_counter()
+                        baseline = run()
+                        cpu = time.perf_counter() - start
+                        # Backends round bilateral filtering and CLAHE
+                        # differently. Allow small RGB errors, not bad kernels.
+                        delta = cv2.absdiff(candidate, baseline)
+                        error = sum(cv2.mean(delta)[:3]) / 3
+                        outliers = cv2.countNonZero(cv2.compare(delta.reshape(-1, 1), 16, cv2.CMP_GT)) / delta.size
+                        if gpu < .85 * cpu and error < 4 and outliers < .01:
+                            self.live_backend = 'opencl'
+                            return candidate
+                        return baseline
+                except (cv2.error, ValueError, RuntimeError):
+                    pass
+        return run()
 
     def close(self):
         self.stop_event.set()
@@ -178,7 +220,8 @@ class Workspace:
                             'previewResolution': [frame.content_box[2], frame.content_box[3]]} if frame is not None else {}),
                         source_type='ip' if spec['kind'] == 'network' else spec['kind'], source_label=spec['label'],
                         input_fps=round(cap.fps, 1), processed_fps=round(self.rate, 1) if ready else 0,
-                        tier1_ms=round(self.tier_ms, 1) if ready else 0, recording=self.active(), active_segment=recorder.get('activeSegment'),
+                        tier1_ms=round(self.tier_ms, 1) if ready else 0, enhancementBackend=self.live_backend or 'cpu',
+                        recording=self.active(), active_segment=recorder.get('activeSegment'),
                         recordingCodec=recording_codec(),
                         buffer_frames=count, onnx_ready=model_ready())
 
@@ -333,7 +376,8 @@ async def mjpeg(request: Request, raw: bool = False):
 
 def filter_view():
     f = ws.filters
-    return dict(denoise_strength=f['denoise'], gamma=f['brightness'], clahe_clip=f['contrast'], sharpen=f['sharpen'], auto_white_balance=f['autoWB'], bypass_all=ws.original)
+    return dict(denoise_strength=f['denoise'], gamma=f['brightness'], clahe_clip=f['contrast'], sharpen=f['sharpen'],
+                auto_white_balance=f['autoWB'], bypass_all=ws.original, filters=f, original=ws.original)
 
 
 @app.get('/api/filters')
@@ -348,9 +392,9 @@ async def set_filters(request: Request):
     renames = dict(denoise_strength='denoise', gamma='brightness', clahe_clip='contrast', sharpen='sharpen', auto_white_balance='autoWB')
     ui = 'filters' in value
     new = value.get('filters') if ui else {target: value[key] for key, target in renames.items() if key in value}
-    if not isinstance(new, dict) or (ui and not {'denoise', 'brightness', 'contrast'} <= new.keys()):
+    if not isinstance(new, dict):
         bad(400, 'Invalid filters.')
-    intervals = {'denoise': (0, 1), 'brightness': (.5, 2.2), 'contrast': (0, 4), 'sharpen': (0, 1)}
+    intervals = {**GRADE_RANGES, 'denoise': (0, 1), 'brightness': (.5, 2.2), 'contrast': (0, 4), 'sharpen': (0, 1)}
     for key, val in new.items():
         if key == 'autoWB' and type(val) is bool:
             continue
@@ -591,9 +635,8 @@ def roi(value, frame, exact):
 def zoom(value, retain=True):
     started = time.monotonic()
     exact = 'token' in value
-    studio_requested = value.get('studio', False)
-    if type(studio_requested) is not bool or (studio_requested and not exact):
-        bad(400, 'Studio Look requires a pinned frame.')
+    if 'studio' in value and (not exact or type(value['studio']) is not bool):
+        bad(400, 'Invalid detail settings.')
     with ws.lock:
         if exact:
             token = value.get('token')
@@ -610,6 +653,7 @@ def zoom(value, retain=True):
                 bad(503, 'The source is not ready.')
             neighbors, source = ws.capture.through(frame.number), ws.spec['label']
         filters = ws.filters.copy()
+        revision = ws.revision
     box = roi(value, frame, exact)
     mode = value.get('mode', 'single' if exact else 'mfsr')
     scale = value.get('scale', 4)
@@ -623,22 +667,22 @@ def zoom(value, retain=True):
         past = [other for other in neighbors if other.number < frame.number]
         detail = compare_detail(frame, past[-(count-1):] if count > 1 else [], box, filters,
                                 'single' if mode == 'single' else 'multi', scale)
-        studio = studio_look(detail.enhanced, scale) if studio_requested else None
         if mode == 'mfsr_ai':
             if model_ready():
                 from .upscaler_onnx import upscale_with_info
                 try:
                     ai, info = upscale_with_info(detail.ai_input, MODEL, scale)
-                except (ValueError, RuntimeError, OSError):
-                    ai_error = 'The optional AI model could not process this crop. Showing the CPU result.'
+                    ai = finish_grade(ai, filters, scale)
+                except (ValueError, RuntimeError, OSError, cv2.error):
+                    ai, info = None, {}
+                    ai_error = 'The optional AI model could not process this crop.'
             else:
-                ai_error = 'AI Zoom is not installed. Showing the CPU result.'
+                ai_error = 'AI Zoom is not installed.'
     finally:
         ws.zoom_lock.release()
     identifier = str(uuid4())
     source_frame = frame_info(frame, inspection=True)
     outcome = dict(method=detail.method, coverage=round(detail.coverage, 4), pipelineVersion=PIPELINE_VERSION,
-                   **({'studioPreset': STUDIO_PRESET} if studio is not None else {}),
                    **({'modelSha256': info['sha256'], 'modelName': info['name']} if info else {}),
                    **({'aiError': ai_error} if ai_error else {}))
     with ws.lock:
@@ -646,19 +690,19 @@ def zoom(value, retain=True):
             bad(409, 'The source changed. Select a fresh frame.')
         if retain:
             remember(ws.results, identifier, (source_frame, source, box, filters, detail.frames_used, detail.raw,
-                     detail.baseline, detail.enhanced, ai, studio, outcome), 600)
+                     detail.baseline, detail.enhanced, ai, outcome), 600)
             ws.last_result = identifier
     elapsed = round((time.monotonic()-started)*1000,1)
     if exact:
         return binary({**frame_info(frame), **outcome, 'sourceFrame': source_frame, 'box': box, 'scale': scale,
                        'framesUsed': detail.frames_used, 'resultId': identifier, 'aiUsed': ai is not None,
-                       'processingMs': elapsed}, detail.baseline, detail.enhanced,
-                      *(image for image in (ai, studio) if image is not None))
-    return dict(raw_crop_b64=png(detail.baseline), enhanced_crop_b64=png(ai if ai is not None else detail.enhanced),
+                       'processingMs': elapsed, 'adjustmentRevision': revision}, detail.baseline, detail.enhanced,
+                      *((ai,) if ai is not None else ()))
+    return dict(raw_crop_b64=png(detail.baseline), enhanced_crop_b64=png(detail.enhanced),
                  source_box_px=list(box.values()), **({'result_id': identifier} if retain else {}),
                  output_size_px=[box['width']*scale, box['height']*scale], frames_aligned=detail.frames_used,
                  mode_used=mode if ai_error is None else 'mfsr', ai_hallucination_warning=ai is not None, processing_ms=elapsed,
-                 **({'cpu_crop_b64': png(detail.enhanced)} if ai is not None else {}), **outcome)
+                 **({'ai_crop_b64': png(ai)} if ai is not None else {}), **outcome)
 
 
 @app.post('/api/zoom/enhance')
@@ -681,9 +725,8 @@ async def save(request: Request):
     if note is not None and (not isinstance(note, str) or len(note) > 1000):
         bad(400, 'A note can contain up to 1000 characters.')
     try:
-        *pair, ai, studio, outcome = result[1]
-        return await asyncio.to_thread(ws.vault.save_pair, *pair, note=note, ai_used=ai is not None, ai=ai,
-                                       studio=studio, outcome=outcome)
+        *pair, ai, outcome = result[1]
+        return await asyncio.to_thread(ws.vault.save_pair, *pair, note=note, ai_used=ai is not None, ai=ai, outcome=outcome)
     except (OSError, ValueError) as exc:
         bad(507, str(exc))
 
@@ -704,11 +747,15 @@ def start_recording(mode):
         generation, _, _, error, reconnecting = ws.capture.status()
         if ws.active() or not ws.preview or ws.preview[0].generation != generation or ws.swapping or error or reconnecting or ws.capture.paused:
             bad(409, 'A ready source and idle recorder are required.')
-        frame, enhanced, _ = ws.preview
-        if mode == 'enhanced' and ws.original:
+        frame, enhanced, preview_revision = ws.preview
+        if mode == 'enhanced' and (ws.original or preview_revision != ws.revision):
             # The last preview skipped filters; force the first enhanced sample
             # and cause the process thread to refresh even if the source paused.
-            enhanced = enhance(frame.pixels, ws.filters, content_rect=frame.content_box)
+            try:
+                enhanced = enhance(frame.pixels, ws.filters, content_rect=frame.content_box,
+                                   accelerated=ws.live_backend == 'opencl' and cv2.ocl.useOpenCL())
+            except cv2.error:
+                enhanced = enhance(frame.pixels, ws.filters, content_rect=frame.content_box)
             ws.revision += 1
         ws.recorder.start(frame.inspection if mode == 'original' else enhanced, ws.spec['label'],
                           mode=mode, frame_key=(frame.generation, frame.number))

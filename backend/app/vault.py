@@ -161,7 +161,7 @@ class Vault:
 
     def save_pair(self, frame: dict, source: str, box: dict, filters: dict, frames_used: int,
                   raw: np.ndarray, baseline: np.ndarray, enhanced: np.ndarray,
-                  note=None, ai_used=False, *, ai=None, studio=None, outcome=None) -> dict:
+                  note=None, ai_used=False, *, ai=None, outcome=None) -> dict:
         if (not isinstance(source, str) or not all(isinstance(v, dict) for v in (frame, box, filters))
                 or type(frames_used) is not int or not 1 <= frames_used <= 8
                 or type(ai_used) is not bool or (note is not None and not isinstance(note, str))):
@@ -169,10 +169,6 @@ class Vault:
         scale = _scale(frame, box, raw, baseline, enhanced)
         if ai is not None and (not ai_used or _scale(frame, box, raw, baseline, ai) != scale):
             raise ValueError('Invalid AI crop geometry.')
-        if studio is not None:
-            preset = (outcome or {}).get('studioPreset')
-            if not isinstance(preset, str) or not preset or _scale(frame, box, raw, baseline, studio) != scale:
-                raise ValueError('Invalid Studio Look output.')
         item = dict(id=str(uuid4()), createdAt=time.time_ns() // 1_000_000, source=source,
                     frame=dict(frame), box=dict(box), filters=dict(filters), scale=scale,
                     framesUsed=frames_used, aiUsed=ai_used)
@@ -182,14 +178,10 @@ class Vault:
             item.update({key: outcome[key] for key in ('method', 'coverage', 'pipelineVersion', 'modelSha256', 'modelName', 'aiError') if key in outcome})
         if ai is not None:
             item['aiAsset'] = True
-        if studio is not None:
-            item['studioPreset'] = preset
 
         images = {name: _png(image) for name, image in zip(ASSETS['snapshots'][:-1], (raw, baseline, enhanced), strict=True)}
         if ai is not None:
             images['ai.png'] = _png(ai)
-        if studio is not None:
-            images['studio.png'] = _png(studio)
         size = sum(map(len, images.values()))
         with self._lock:
             free = self.quota_bytes - self._used()

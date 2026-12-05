@@ -1,26 +1,22 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { defaults, isFilters, isToken, record, sameFrame, type Box, type Filters } from '../../contracts/index.ts'
-import { count, isHealth, isPreviewFrame, isRecorderState, isSnapshotItem, isZoomResult, type Preset, type PreviewFrame, type ProductHealth, type RecordingMode, type SourceState, type ZoomResult } from '../../contracts/product.ts'
+import { isToken, record, sameFrame, type Box } from '../../contracts/index.ts'
+import { count, enhancedDefaults, isHealth, isPreviewFrame, isProductFilters, isRecorderState, isSnapshotItem, isZoomResult, type Preset, type PreviewFrame, type ProductFilters, type ProductHealth, type RecordingMode, type SourceState, type ZoomResult } from '../../contracts/product.ts'
 import { fit, sourcePoint, type Point } from '../../engine/geometry.ts'
 import { checked, message, mutation, recorderActive, request } from './api.ts'
 import { SourceConnector, SourceIcon, sourceNames, type Choice } from './SourceConnector.tsx'
 import { cameraError, type BrowserCamera } from './browserCamera.ts'
 import { DetailComparison, type DetailVariant } from './DetailComparison.tsx'
+import { GradeControls } from './GradeControls.tsx'
 import { paint } from './pixels.ts'
 import { detailMethodLabel, recordingModeLabel, recordingStatsLabel } from './qualityLabels.ts'
 
 type Selection = { info: PreviewFrame; box: Box; pin: Promise<string | null> }
 type Scale = 2 | 3 | 4
-type Comparison = { selection: Selection; meta: ZoomResult; original: ArrayBuffer; cpu: DetailVariant; ai?: DetailVariant; studio?: DetailVariant; mode: ZoomMode }
+type Comparison = { selection: Selection; meta: ZoomResult; original: ArrayBuffer; enhanced: DetailVariant; ai?: DetailVariant; mode: ZoomMode }
 type ZoomMode = 'single' | 'multi' | 'mfsr_ai'
-type Adjustment = { filters: Filters; original: boolean; preset?: Preset }
+type Adjustment = { filters: ProductFilters; original: boolean; preset?: Preset }
 
 const statusLabels: Record<SourceState, string> = { idle: 'Ready', starting: 'Starting', live: 'Live', paused: 'Paused', reconnecting: 'Reconnecting', disconnected: 'Disconnected' }
-const controls: { key: keyof Filters; label: string; min: number; max: number; step: number }[] = [
-  { key: 'denoise', label: 'Denoise', min: 0, max: 1, step: 0.05 },
-  { key: 'brightness', label: 'Brightness', min: 0.5, max: 2.2, step: 0.05 },
-  { key: 'contrast', label: 'Contrast', min: 0, max: 4, step: 0.1 },
-]
 
 function content(info: PreviewFrame): Box {
   return info.contentBox ?? { x: 0, y: 0, width: info.width, height: info.height }
@@ -35,10 +31,6 @@ function clipSelection(box: Box, area: Box): Box {
 
 function header(response: Response): unknown {
   return JSON.parse(response.headers.get('X-FrameShift') ?? 'null')
-}
-
-function matchesPreset(filters: Filters, preset: Filters) {
-  return Object.entries(preset).every(([key, value]) => Object.hasOwn(filters, key) && Object.is(filters[key as keyof Filters], value))
 }
 
 export function Live({ visible }: { visible: boolean }) {
@@ -70,12 +62,14 @@ export function Live({ visible }: { visible: boolean }) {
   const [dimensions, setDimensions] = useState<{ width: number; height: number }>()
   const [previewContent, setPreviewContent] = useState<{ width: number; height: number }>()
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 })
-  const [filters, setFilters] = useState(defaults)
+  const [filters, setFilters] = useState(enhancedDefaults)
   const [original, setOriginal] = useState(false)
   const [selection, setSelection] = useState<Selection | null>(null)
   const [comparison, setComparison] = useState<Comparison>()
   const [error, setError] = useState('')
   const [adjustmentError, setAdjustmentError] = useState('')
+  const [adjusting, setAdjusting] = useState(false)
+  const [adjustmentRevision, setAdjustmentRevision] = useState(0)
   const [sourceError, setSourceError] = useState('')
   const [recordError, setRecordError] = useState('')
   const [pending, setPending] = useState(false)
@@ -177,6 +171,7 @@ export function Live({ visible }: { visible: boolean }) {
     let lastGeneration: string | undefined
     let lastFrame: number | undefined
     async function poll() {
+      const started = performance.now()
       try {
         const current = healthRef.current
         if (!current || current.sourceState === 'idle' || current.sourceState === 'disconnected' || current.sourceState === 'reconnecting') return
@@ -214,7 +209,8 @@ export function Live({ visible }: { visible: boolean }) {
       } catch {
         if (!abort.signal.aborted && performance.now() - lastFrameAt > 3500) setPreviewFailed(true)
       } finally {
-        if (!abort.signal.aborted) timer = window.setTimeout(() => void poll(), healthRef.current?.sourceState === 'live' ? 40 : 300)
+        if (!abort.signal.aborted) timer = window.setTimeout(() => void poll(), healthRef.current?.sourceState === 'live'
+          ? Math.max(0, 33 - (performance.now() - started)) : 300)
       }
     }
     void poll()
@@ -223,7 +219,7 @@ export function Live({ visible }: { visible: boolean }) {
 
   useEffect(() => () => window.clearTimeout(adjustmentTimer.current), [])
 
-  function changeFilters(next: Filters, bypass: boolean, preset?: Preset) {
+  function changeFilters(next: ProductFilters, bypass: boolean, preset?: Preset) {
     const update: Adjustment = { filters: next, original: bypass, ...(preset ? { preset } : {}) }
     lastAdjustment.current = update
     setFilters(next)
@@ -231,6 +227,7 @@ export function Live({ visible }: { visible: boolean }) {
     setAdjustmentError('')
     adjustmentFailed.current = false
     adjustmentPending.current = true
+    setAdjusting(true)
     const version = ++adjustmentVersion.current
     window.clearTimeout(adjustmentTimer.current)
     adjustmentTimer.current = window.setTimeout(() => {
@@ -239,8 +236,9 @@ export function Live({ visible }: { visible: boolean }) {
         try {
           const response = await mutation('/filters', update, 'PATCH')
           const data: unknown = await response.json()
-          if (!record(data) || !isFilters(data.filters) || typeof data.original !== 'boolean' || !count(data.revision)) throw new Error('Invalid adjustment receipt.')
+          if (!record(data) || !isProductFilters(data.filters) || typeof data.original !== 'boolean' || !count(data.revision)) throw new Error('Invalid adjustment receipt.')
           minimumRevision.current = data.revision
+          setAdjustmentRevision(data.revision)
           healthVersion.current++
           if (healthRef.current) healthRef.current = { ...healthRef.current, filters: data.filters, original: data.original }
           if (version === adjustmentVersion.current) {
@@ -252,7 +250,7 @@ export function Live({ visible }: { visible: boolean }) {
           adjustmentFailed.current = true
           setAdjustmentError(message(reason, 'Adjustments could not be applied.'))
         } finally {
-          if (version === adjustmentVersion.current) adjustmentPending.current = false
+          if (version === adjustmentVersion.current) { adjustmentPending.current = false; setAdjusting(false) }
         }
       })
     }, 70)
@@ -261,7 +259,7 @@ export function Live({ visible }: { visible: boolean }) {
   function applyPreset(preset: Preset) {
     const next = healthRef.current?.presets?.[preset]
     if (next) changeFilters(next, false, preset)
-    else if (preset === 'natural') changeFilters(defaults, false)
+    else if (preset === 'natural') changeFilters(enhancedDefaults, false)
   }
 
   const recordState = health?.recorder ?? { phase: 'idle' as const }
@@ -303,7 +301,7 @@ export function Live({ visible }: { visible: boolean }) {
     try {
       const token = await value.pin
       if (!token || version !== zoomVersion.current) return
-      const response = await mutation('/zoom/enhance', { token, key: { generation: value.info.generation, frame: value.info.frame }, box: value.box, mode: requestedMode, scale: requestedScale, studio: true })
+      const response = await mutation('/zoom/enhance', { token, key: { generation: value.info.generation, frame: value.info.frame }, box: value.box, mode: requestedMode, scale: requestedScale })
       const meta = header(response)
       if (!isZoomResult(meta) || meta.scale !== requestedScale || !sameFrame(meta, value.info)
         || meta.capturedAt !== value.info.capturedAt || meta.width !== value.info.width || meta.height !== value.info.height) {
@@ -311,13 +309,11 @@ export function Live({ visible }: { visible: boolean }) {
       }
       const pixels = await response.arrayBuffer()
       const split = meta.box.width * meta.box.height * requestedScale ** 2 * 4
-      const studioOffset = (meta.aiUsed ? 3 : 2) * split
-      if (pixels.byteLength !== studioOffset + (meta.studioPreset ? split : 0)) throw new Error('Incomplete comparison. Inspect the detail again.')
+      if (pixels.byteLength !== (meta.aiUsed ? 3 : 2) * split) throw new Error('Incomplete comparison. Inspect the detail again.')
       if (version !== zoomVersion.current) return
       setComparison({ selection: value, meta, original: pixels.slice(0, split), mode: requestedMode,
-        cpu: { label: 'CPU', pixels: pixels.slice(split, split * 2) },
-        ...(meta.aiUsed ? { ai: { label: 'AI', pixels: pixels.slice(split * 2, studioOffset) } as const } : {}),
-        ...(meta.studioPreset ? { studio: { label: 'Studio', pixels: pixels.slice(studioOffset) } as const } : {}) })
+        enhanced: { label: 'Enhanced', pixels: pixels.slice(split, split * 2) },
+        ...(meta.aiUsed ? { ai: { label: 'AI', pixels: pixels.slice(split * 2) } as const } : {}) })
       updateSelection(null)
       if (moveFocus) inspectHeading.current?.focus({ preventScroll: true })
     } catch (reason) {
@@ -451,7 +447,6 @@ export function Live({ visible }: { visible: boolean }) {
   const nativeResolution = health?.nativeResolution
   const showInspectionSize = nativeResolution && nativeResolution.join() !== sourceResolution?.join()
   const previewResolution = previewContent ? [previewContent.width, previewContent.height] : health?.previewResolution
-  const presets = health?.presets
   const result = comparison?.meta
   const sourceFrame = result?.sourceFrame ?? result
   const method = result && (result.method ?? (result.framesUsed > 1 ? 'multi-frame-denoise' : 'single-frame'))
@@ -464,10 +459,10 @@ export function Live({ visible }: { visible: boolean }) {
   async function disconnect() {
     if (!health || blocked) return
     const camera = browser.current
-    camera?.pause()
     setDisconnecting(true)
     setSourceError('')
     try {
+      await camera?.pause()
       const next = await checked(await mutation('/sources/disconnect', { generation: health.generation }), isHealth)
       healthVersion.current++
       applyHealth(next)
@@ -552,25 +547,15 @@ export function Live({ visible }: { visible: boolean }) {
                 }} /></label>)}
           </div>
           <div className="selection-actions"><button type="button" onClick={() => cancel(true)}>Cancel</button>
-            <button type="button" className="primary" disabled={pending} onClick={() => void inspect(selection, true)}>Inspect detail</button></div>
+            <button type="button" className="primary" disabled={pending || adjusting} onClick={() => void inspect(selection, true)}>Inspect detail</button></div>
         </div>}
         <div className="adjustments">
           <div className="adjustment-title"><h2>Live adjustments</h2>
             <div className="inline-actions">
-              {presets && <div className="switcher" role="group" aria-label="Enhancement preset">
-                {(['natural', 'low-light'] as const).map(preset => <button key={preset} type="button" aria-pressed={matchesPreset(filters, presets[preset])} disabled={!canAdjust}
-                  onClick={() => applyPreset(preset)}>{preset === 'natural' ? 'Natural' : 'Low Light'}</button>)}
-              </div>}
-              <button type="button" className="text-button" disabled={!canAdjust} onClick={() => applyPreset('natural')}>Reset</button>
+              <button type="button" className="text-button" disabled={!canAdjust} onClick={() => applyPreset('natural')}>Reset to Enhanced defaults</button>
             </div>
           </div>
-          <div className="sliders">
-            {controls.map(({ key, label, min, max, step }) => <label key={key}>
-              <span>{label}<output aria-hidden="true">{filters[key].toFixed(2)}</output></span>
-              <input type="range" aria-label={label} min={min} max={max} step={step} value={filters[key]} disabled={!health || offline || original}
-                onChange={event => changeFilters({ ...filters, [key]: event.currentTarget.valueAsNumber }, false)} />
-            </label>)}
-          </div>
+          <GradeControls filters={filters} disabled={!health || offline || original} change={next => changeFilters(next, false)} />
           {adjustmentError && <p className="stage-error error" role="alert">{adjustmentError} <button type="button" onClick={() => {
             const update = lastAdjustment.current
             if (update) changeFilters(update.filters, update.original, update.preset)
@@ -590,17 +575,21 @@ export function Live({ visible }: { visible: boolean }) {
             <label className="check"><input type="checkbox" checked={mode === 'multi'} disabled={pending || mode === 'mfsr_ai'} onChange={event => {
               setMulti(event.currentTarget.checked); refreshComparison(scale, event.currentTarget.checked ? 'multi' : 'single')
             }} />Multi-frame</label>
-            <label className="check" title={!aiReady ? 'Install a compatible ONNX model and CPU runtime to enable AI Zoom.' : undefined}>
+            <label className="check" title={!aiReady ? 'Install the optional ONNX model to enable AI Zoom.' : undefined}>
               <input type="checkbox" checked={mode === 'mfsr_ai'} disabled={pending || !aiReady} aria-describedby={!aiReady ? 'ai-unavailable' : undefined} onChange={event => {
                 setAi(event.currentTarget.checked); refreshComparison(scale, event.currentTarget.checked ? 'mfsr_ai' : multi ? 'multi' : 'single')
               }} />AI Zoom</label>
             {!aiReady && <span id="ai-unavailable" className="mode-note">AI Zoom unavailable. Check the startup output.</span>}
           </div>
           {comparison && result && sourceFrame && method ? <div className="comparison">
-            <DetailComparison original={comparison.original} cpu={comparison.cpu} ai={comparison.ai} studio={comparison.studio} width={result.box.width * result.scale} height={result.box.height * result.scale} />
+            <DetailComparison original={comparison.original} enhanced={comparison.enhanced} ai={comparison.ai} width={result.box.width * result.scale} height={result.box.height * result.scale} />
+            {result.adjustmentRevision !== undefined && result.adjustmentRevision < adjustmentRevision && <p className="adjustment-refresh">
+              Live settings changed. <button type="button" className="text-button" disabled={pending || adjusting || !selectable}
+                onClick={() => refreshComparison(scale, mode)}>Reapply to this frame</button>
+            </p>}
             {comparison.ai && <p className="ai-warning">AI Zoom can introduce details not present in the source. Compare with Original.</p>}
-            {!comparison.ai && (result.aiError || comparison.mode === 'mfsr_ai') && <p className="ai-warning" role="status">{result.aiError || 'AI output is unavailable.'}{!result.aiError?.includes('Showing the CPU result.') && ' Showing the CPU result.'}</p>}
-            <dl><div><dt>CPU method</dt><dd>{detailMethodLabel(method)}</dd></div>
+            {!comparison.ai && (result.aiError || comparison.mode === 'mfsr_ai') && <p className="ai-warning" role="status">{result.aiError || 'AI output is unavailable.'} Showing Enhanced instead.</p>}
+            <dl><div><dt>Restoration</dt><dd>{detailMethodLabel(method)}</dd></div>
               <div><dt>Frames used</dt><dd>{result.framesUsed}{fallback ? ' (single-frame fallback)' : ''}</dd></div>
               {result.coverage !== undefined && <div><dt title="Share of crop pixels that used neighboring frames, not a confidence score">Fusion coverage</dt><dd>{(result.coverage * 100).toLocaleString(undefined, { maximumFractionDigits: 2 })}%</dd></div>}
               <div><dt>Source frame</dt><dd data-testid="inspected-frame">{sourceFrame.frame}</dd></div>
@@ -610,7 +599,6 @@ export function Live({ visible }: { visible: boolean }) {
               <button type="button" className="primary" disabled={pending || save?.state === 'saving' || saved?.state === 'saved'} onClick={() => void saveSnapshot(comparison)}>
                 {saved?.state === 'saving' ? 'Saving…' : saved?.state === 'saved' ? 'Snapshot saved' : 'Save snapshot'}</button>
               {saved?.state === 'saved' && <span role="status"><a href="#vault">View in Vault</a></span>}
-              {saved?.state !== 'saved' && comparison.studio && <span className="mode-note">Includes Studio Look and Original</span>}
             </div>
             {saved?.state === 'failed' && <p className="stage-error error" role="alert">{saved.message}</p>}
           </div> : <div className="empty"><div className="empty-mark" aria-hidden="true" /><strong>No detail selected</strong>

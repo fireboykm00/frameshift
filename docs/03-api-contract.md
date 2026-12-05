@@ -61,7 +61,7 @@ Returns `multipart/x-mixed-replace; boundary=frame` MJPEG stream of the Tier-1 e
 
 ### `GET /api/filters` & `PATCH /api/filters`
 Reads or updates live Tier-1 parameters immediately (applies on the very next frame).
-Use `{ "preset": "natural" }` or `{ "preset": "low-light" }` to replace all settings with a canonical preset. Health includes the preset values and decoded (`sourceResolution`), inspection (`nativeResolution`), and active preview (`previewResolution`) sizes as `[width, height]`.
+Use `{ "filters": { "exposure": 0.4, "greenSaturation": 55 } }` to patch individual controls. The complete range/default specification is in `backend/app/grade-controls.json`; use `toneContrast` for the visible Contrast control and normalized `denoise` (`0..1`) in the API. Mixer keys use a lowercase band name and `Hue`, `Saturation` or `Luminance`, each `−100..100`. `{ "preset": "natural" }` resets to Enhanced defaults. `low-light` survives for older API clients. `GET` returns the effective `filters`, `original` and legacy fields below; `PATCH` also returns a `revision` reflected in preview headers. Health lists presets, `enhancementBackend` and decoded, inspection, and active preview resolutions.
 ```json
 {
   "denoise_strength": 0.35,   // 0.0 .. 1.0
@@ -96,8 +96,7 @@ Returns live telemetry polled every 2 seconds by the top status bar (or pushed v
 
 ### `POST /api/zoom/enhance`
 
-Pinned binary requests may set `"studio": true`. When `studioPreset` is present in `X-FrameShift`, one Studio RGBA crop with the same dimensions follows Original, CPU, and optional AI, in that order. The normalized JSON and WebSocket forms do not request Studio.
-Processes a user-drawn zoom box from up to eight decoded frames. For the browser, `/api/pin` takes `{generation, frame}` and returns a token for the displayed frame. Pass `{token, key:{generation,frame}, box:{x,y,width,height}, scale, mode}` to zoom using preview coordinates. `/api/preview` supplies the active `contentBox` inside the preview. The zoom header uses the original preview frame identity, with `sourceFrame` and `box` describing the native crop. The body contains consecutive RGBA buffers: Original, CPU, and AI only when `aiUsed` is true. Missing or incompatible AI falls back to CPU with `aiError`. `coverage` is the fraction of native crop pixels where neighboring observations contributed; it is not a confidence score for the image.
+Processes a user-drawn zoom box from up to eight decoded frames. For the browser, `/api/pin` takes `{generation, frame}` and returns a token for the displayed frame. Pass `{token, key:{generation,frame}, box:{x,y,width,height}, scale, mode}` to zoom using preview coordinates. `/api/preview` supplies the active `contentBox`. The zoom header uses the original preview frame identity, with `sourceFrame` and `box` describing the native crop and `adjustmentRevision` identifying the applied settings. The body contains consecutive RGBA buffers: Original, Enhanced, and AI only when `aiUsed` is true. Missing or incompatible AI leaves Enhanced available with `aiError`. `coverage` is the fraction of native crop pixels where neighboring observations contributed, not a confidence score. The older pinned `studio` flag no longer adds an image; Enhanced is always graded.
 ```json
 // Request (normalized 0.0 .. 1.0 coordinates relative to video frame)
 {
@@ -115,6 +114,7 @@ Response (`200 OK`):
 {
   "raw_crop_b64": "data:image/png;base64,...",
   "enhanced_crop_b64": "data:image/png;base64,...",
+  "ai_crop_b64": "data:image/png;base64,...",  // only when AI ran successfully
   "source_box_px": [537, 201, 179, 130],
   "output_size_px": [716, 520],
   "frames_aligned": 6,
@@ -136,7 +136,7 @@ Start with `{ "mode": "enhanced" }` (default) or `{ "mode": "original" }` (decod
 
 ### `POST /api/snapshots/save`
 Saves a paired image bundle plus metadata. Use `{ "resultId": "…", "note": "…" }` to save the exact reviewed result; normalized ROI params also work and generate a new comparison. The normalized zoom response returns `result_id`; the pinned binary response returns `resultId` in its `X-FrameShift` header. Notes are optional.
-New bundles store native `raw_crop.png`, `original_preview.png`, CPU `enhanced.png`, and optional `ai.png` and `studio.png`. `meta.json` records the pipeline version, method, fusion coverage, model SHA-256 when AI ran, and `studioPreset` when Studio Look was rendered.
+New bundles store native `raw_crop.png`, `original_preview.png`, graded `enhanced.png`, and optional `ai.png`. `meta.json` records all effective filter values, pipeline version, method, fusion coverage, and the model SHA-256 when AI ran. Old `studio.png` assets remain accessible, but are not written for new bundles.
 
 ### `GET /api/vault/recordings` & `GET /api/vault/snapshots`
 Lists saved MP4 segments and paired zoom snapshot bundles sorted newest-first, with direct static download/preview URLs under `/storage/recordings/...` and `/storage/snapshots/...`.

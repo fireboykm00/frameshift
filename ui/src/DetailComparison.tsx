@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { ExpandIcon, SnapshotViewer, type ViewerImage } from './SnapshotViewer.tsx'
 import { paint } from './pixels.ts'
 
-export type DetailVariant = { label: 'CPU' | 'AI' | 'Studio'; pixels: ArrayBuffer }
+export type DetailVariant = { label: 'Enhanced' | 'AI'; pixels: ArrayBuffer }
 
 function CropCanvas({ label, width, height, pixels }: { label: string; width: number; height: number; pixels: ArrayBuffer }) {
   const ref = useRef<HTMLCanvasElement>(null)
@@ -12,8 +12,8 @@ function CropCanvas({ label, width, height, pixels }: { label: string; width: nu
   return <canvas ref={ref} aria-label={`${label} detail`} />
 }
 
-export function DetailComparison({ original, cpu, ai, studio, width, height }: {
-  original: ArrayBuffer; cpu: DetailVariant; ai: DetailVariant | undefined; studio: DetailVariant | undefined; width: number; height: number
+export function DetailComparison({ original, enhanced, ai, width, height }: {
+  original: ArrayBuffer; enhanced: DetailVariant; ai: DetailVariant | undefined; width: number; height: number
 }) {
   const wipeViewport = useRef<HTMLDivElement>(null)
   const [target, setTarget] = useState<DetailVariant['label']>()
@@ -22,8 +22,8 @@ export function DetailComparison({ original, cpu, ai, studio, width, height }: {
   const [position, setPosition] = useState(50)
   const [actualSize, setActualSize] = useState(false)
   const [pixelRatio, setPixelRatio] = useState(() => window.devicePixelRatio || 1)
-  const variants = [cpu, ...(ai ? [ai] : []), ...(studio ? [studio] : [])]
-  const variant = variants.find(item => item.label === target) ?? ai ?? cpu
+  const variants = ai ? [enhanced, ai] : [enhanced]
+  const variant = variants.find(item => item.label === target) ?? enhanced
   const style = {
     '--detail-width': `${width / pixelRatio}px`, '--detail-height': `${height / pixelRatio}px`,
     '--fitted-width': `${130 * width / height}px`, '--wipe-position': `${position}%`, aspectRatio: `${width} / ${height}`,
@@ -63,11 +63,10 @@ export function DetailComparison({ original, cpu, ai, studio, width, height }: {
   }
 
   function openViewer(label: DetailVariant['label'] | 'Original', opener: HTMLButtonElement) {
-    const name = (value: typeof label): ViewerImage['name'] => value === 'Studio' ? 'Studio Look' : value
     const images: ViewerImage[] = [{ name: 'Original', pixels: original, width, height },
-      ...variants.map(item => ({ name: name(item.label), pixels: item.pixels, width, height }))]
+      ...variants.map(item => ({ name: item.label, pixels: item.pixels, width, height }))]
     opener.focus({ preventScroll: true })
-    setOpen({ images, initial: name(label) })
+    setOpen({ images, initial: label })
   }
 
   function panel(label: DetailVariant['label'] | 'Original', pixels: ArrayBuffer) {
@@ -112,7 +111,6 @@ export function DetailComparison({ original, cpu, ai, studio, width, height }: {
     </div>
     {wipe && <input className="wipe-slider" type="range" aria-label="Wipe position" aria-valuetext={`${position}% Original`} min="0" max="100" value={position} onChange={event => setPosition(event.currentTarget.valueAsNumber)} />}
     {actualSize && <p className="pixel-note">One output pixel per screen pixel. Scroll to see more.</p>}
-    {variant.label === 'Studio' && <p className="studio-note"><strong>Studio Look.</strong> A creative color grade. Original colors are preserved in the source.</p>}
     {open && <SnapshotViewer {...open} close={() => setOpen(undefined)} />}
   </>
 }

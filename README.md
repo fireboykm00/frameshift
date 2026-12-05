@@ -17,8 +17,9 @@ Open `http://127.0.0.1:8000`. First launch installs the app dependencies and the
 ## First comparison
 
 1. Open a video file, turn on a webcam, or enter a direct camera stream address. FrameShift runs on the computer, not the phone.
-2. Drag a box on the picture. The **Detail inspector** starts at **2×**, with **Original** beside the **CPU** result. For the AI result, check **AI Zoom** in the inspector and switch between **CPU** and **AI** against Original. AI runs locally and is off by default.
-3. **Save snapshot** to preserve the decoded crop separately from the enhanced versions. **Original quality** is the default recording mode; it creates a silent, re-encoded MP4, not a copy of the source bitstream.
+2. **Enhanced** is on by default: stronger color and less video noise. Compare it against **Original**, or open **Adjust** for Light, Color, Color Mixer, Effects and Detail controls.
+3. Drag a box on the picture. The **Detail inspector** starts at **2×**, with **Original** beside **Enhanced**. Click either image to open the fullscreen viewer. **AI Zoom** adds an optional third view; it runs locally and is off by default.
+4. **Save snapshot** to preserve the decoded crop and download the Enhanced PNG from the Vault. Choose **Enhanced** in the Recording panel to bake the grade into video. **Original quality** remains the default recording mode; it creates a silent, re-encoded MP4, not a copy of the source bitstream.
 
 AI can invent textures or change edges; keep the source video and use Original as your reference. See [how the image pipeline works](docs/02-algorithms-pipeline.md) and [what changed](docs/06-release-notes.md).
 

@@ -99,7 +99,7 @@ export function Vault({ initialTab }: { initialTab: Kind }) {
       </div>
       <div className="vault-section-heading">
         <h2 id="vault-list-title">{kind === 'snapshots' ? 'Detail snapshots' : 'Saved recordings'}</h2>
-        <p>{kind === 'snapshots' ? 'Compare the original with Studio Look. CPU, AI and raw files are available to download where saved.' : 'Play or download saved MP4 segments. Recording mode is independent of the live preview.'}</p>
+        <p>{kind === 'snapshots' ? 'Compare Original and Enhanced. Open a still fullscreen or download the PNG. AI is shown when saved.' : 'Play or download saved MP4 segments. Recording mode is independent of the live preview.'}</p>
       </div>
       {notice && <p className="vault-message" role="status">{notice}</p>}
       {loadError && <p className="vault-message error" role="alert">{loadError} Use Refresh to try again.</p>}
@@ -111,19 +111,18 @@ export function Vault({ initialTab }: { initialTab: Kind }) {
       </div>}
       {kind === 'snapshots' && list && list.snapshots.length > 0 && <div className="snapshot-list">
         {list.snapshots.map(item => {
-          const enhancedLabel = item.aiAsset || item.method ? 'CPU' : item.aiUsed ? 'AI (legacy)' : 'Enhanced'
-          const versions: SavedViewerImage[] = [
+          const legacyAI = item.aiUsed && !item.aiAsset && !item.method && !item.studioPreset
+          const enhancedFile = item.studioPreset ? 'studio.png' : 'enhanced.png'
+          const images: SavedViewerImage[] = [
             { name: 'Original', url: asset(kind, item.id, 'original_preview.png') },
-            { name: enhancedLabel, url: asset(kind, item.id, 'enhanced.png') },
+            { name: legacyAI ? 'AI' : 'Enhanced', url: asset(kind, item.id, enhancedFile) },
             ...(item.aiAsset ? [{ name: 'AI', url: asset(kind, item.id, 'ai.png') } as const] : []),
-            ...(item.studioPreset ? [{ name: 'Studio Look', url: asset(kind, item.id, 'studio.png') } as const] : []),
           ]
-          const images = item.studioPreset ? versions.filter(version => version.name === 'Original' || version.name === 'Studio Look') : versions
           return <article key={item.id} className="snapshot-row">
            <div className={`pair vault-pair${images.length === 3 ? ' vault-three' : ''}`}>
              {images.map(({ name, url }) => <figure key={name}>
                <button className="snapshot-trigger" type="button" aria-label={`Open ${name} snapshot in viewer`}
-                 onClick={event => { event.currentTarget.focus({ preventScroll: true }); setViewing({ images: versions, initial: name }) }}>
+                 onClick={event => { event.currentTarget.focus({ preventScroll: true }); setViewing({ images, initial: name }) }}>
                  <img loading="lazy" src={url} alt={`${name} detail`} /><span className="snapshot-expand"><ExpandIcon /></span>
                </button><figcaption>{name}</figcaption>
             </figure>)}
@@ -132,14 +131,13 @@ export function Vault({ initialTab }: { initialTab: Kind }) {
             <h3>{item.source}</h3>
             <p><time dateTime={new Date(item.createdAt).toISOString()}>{date.format(item.createdAt)}</time> · Frame {item.frame.frame}</p>
             <p className="snapshot-facts">{item.box.width} × {item.box.height} px · {item.scale}× · {item.framesUsed} {item.framesUsed === 1 ? 'frame' : 'frames'} used · {bytes(item.sizeBytes)}</p>
-             {item.method && <p>CPU method: {detailMethodLabel(item.method)}</p>}
-             {item.studioPreset && <p><strong>Studio Look</strong> · Creative color edit</p>}
+             {item.method && <p>Restoration: {detailMethodLabel(item.method)}</p>}
             {item.modelSha256 && <details className="model-hash"><summary>Model SHA-256</summary><code>{item.modelSha256}</code></details>}
             {(item.aiAsset || item.aiUsed) && <p className="ai-warning">AI Zoom can introduce details not present in the source.</p>}
             <div className="asset-actions">
-               {item.studioPreset && <a className="link-button" href={`${asset(kind, item.id, 'studio.png')}?download=1`}>Download Studio PNG</a>}
+              <a className="link-button" href={`${asset(kind, item.id, enhancedFile)}?download=1`}>{legacyAI ? 'Download AI PNG' : 'Download Enhanced PNG'}</a>
               <a href={`${asset(kind, item.id, 'raw_crop.png')}?download=1`}>Raw crop</a>
-              <a href={`${asset(kind, item.id, 'enhanced.png')}?download=1`}>{enhancedLabel} crop</a>
+              <a href={`${asset(kind, item.id, 'original_preview.png')}?download=1`}>Original PNG</a>
               {item.aiAsset && <a href={`${asset(kind, item.id, 'ai.png')}?download=1`}>AI crop</a>}
               <a href={asset(kind, item.id, 'meta.json')} target="_blank" rel="noreferrer">Metadata</a>
               <button className="danger-quiet" onClick={() => askToDelete({ kind, id: item.id, source: item.source })}>Delete</button>

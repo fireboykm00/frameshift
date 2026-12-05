@@ -77,6 +77,20 @@ h2{font-size:.95rem;letter-spacing:-.01em}
 .text-button{color:var(--accent);background:transparent;border:0;padding:4px 5px}
 .sliders{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px;padding-bottom:6px}
 .sliders label span{display:flex;justify-content:space-between;gap:5px;font-size:.79rem;font-weight:600}
+.grade-control{min-width:0}
+.grade-readout{display:flex;align-items:center;gap:2px 5px;justify-content:space-between;flex-wrap:wrap;font-size:.79rem;font-weight:600}
+.grade-readout small{color:var(--muted);font-size:.72rem}
+.grade-number{width:4.5rem;max-width:100%;padding:4px 5px;text-align:right;font-size:.76rem;font-variant-numeric:tabular-nums}
+.grade-number,.grade-band select{border:1px solid #aab8cc;border-radius:5px;color:inherit;background:var(--white)}
+.grade-number:disabled{opacity:.6}
+.grade-adjust{margin-top:5px;border-top:1px solid var(--line)}
+.grade-adjust summary{width:fit-content;min-height:36px;padding:9px 10px 7px 4px;color:var(--accent);font-size:.83rem;font-weight:650;cursor:pointer}
+.grade-panel{border-top:1px solid var(--line);padding:10px 0 3px;display:grid;gap:12px}
+.grade-groups{justify-self:start;flex-wrap:wrap}
+.grade-band{display:flex;align-items:center;gap:8px;font-size:.79rem;font-weight:600}
+.grade-band select{padding:5px 8px}
+.grade-secondary{grid-template-columns:repeat(auto-fit,minmax(104px,1fr))}
+.adjustment-refresh{color:var(--muted);font-size:.8rem;margin-top:8px}
 output,.magnification,dd{font-variant-numeric:tabular-nums}
 output{color:var(--muted);font-size:.76rem}
 input[type=range]{width:100%;margin:9px 0 0;accent-color:var(--accent)}
@@ -114,8 +128,6 @@ figure{min-width:0;background:#f0f3f8;border-radius:7px;overflow:hidden}
 .wipe-labels{display:flex;justify-content:space-between}
 .wipe-slider{display:block}
 .pixel-note{font-size:.75rem;color:var(--muted);margin-top:7px;line-height:1.4}
-.studio-note{font-size:.78rem;color:var(--muted);margin-top:9px;line-height:1.45}
-.studio-note strong{color:#192637}
 figcaption{font-size:.79rem;font-weight:650;padding:7px 9px}
 dl{display:grid;gap:8px;margin-top:14px;font-size:.78rem}
 dl div{display:flex;justify-content:space-between;gap:8px}

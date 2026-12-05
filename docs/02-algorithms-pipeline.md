@@ -4,7 +4,7 @@
 
 FrameShift separates the bounded 720p preview from decoded source pixels kept for inspection. Preview filters leave internal letterboxing untouched, and the Original preview bypasses the enhancements. The original PNG crop is saved separately from any enlarged preview.
 
-The CPU pipeline applies denoise, exposure and optional bounded white balance, lightness-only CLAHE, then restrained sharpening. Natural and Low Light are defined in `backend/app/presets.json`; Reset uses Natural. White balance is off by default so intentional color and mixed lighting are not neutralized indiscriminately.
+Enhanced first rejects temporal samples around motion, then smooths luminance and the two chroma components separately with edge-aware filters. The color and tonal transform follows, then lightness-only CLAHE and bounded local texture, clarity and sharpening. The capture loop never waits for enhancement; it publishes the latest frame rather than queueing stale ones. Preview and enhanced recording use OpenCV's OpenCL path if a device passes a local speed and image-agreement probe. The regular CPU implementation remains available (`FRAMESHIFT_OPENCL=0` disables the probe).
 
 ## Detail inspection
 
@@ -14,19 +14,27 @@ Multi-frame mode estimates translation using ECC. Before merging, it rejects unr
 
 The merge is native-resolution denoising, followed by interpolation for display. FrameShift does not claim measurable optical super-resolution, reconstruction of illegible text, or forensic identification.
 
-## Studio Look
+## Enhanced color
 
-Studio Look is a separate creative rendition of the CPU still, not a reconstruction or the AI output. It grades the enlarged crop in float Oklab: selective vibrance favors muted blues, greens and reds; a hue-based guard limits the effect on skin-like colors without detecting people; split-toning acts on colored shadows and midtones. Lightness-only texture enhancement is masked away from flat areas and hard edges. Chroma is softly compressed along constant-lightness, constant-hue rays near the sRGB boundary rather than hard-clipping channels. It does not synthesize details or recover information already clipped in the source.
+The default grade is shared by live video, enhanced recording, and detail inspection. It builds a cached 33³ display-RGB LUT from a float Oklab recipe, sampled with trilinear interpolation. Eight hue ranges overlap smoothly around the full circle, with independently adjustable hue, chroma and lightness. Vibrance favors muted colors without detecting people; a hue-based guard reduces the automatic boost on skin-like colors. Saturation and the Color Mixer still respond to user adjustments. Chroma is softly compressed along constant-lightness, constant-hue rays near the display boundary. Exact gray inputs get a separate neutral transform to avoid interpolation casts. Temperature and tint correct already decoded video; Dehaze is a bounded tone and color adjustment, not physical haze reconstruction.
 
-Studio operates only on a pinned detail result. It does not alter capture, live preview, recording, or the existing Original, CPU and AI renders. The Vault saves a separate `studio.png` with its preset version in `meta.json`.
+The default recipe is defined in `backend/app/grade-controls.json`. The workspace exposes Exposure, Contrast and Denoise and groups the other controls under Adjust. The look is distinct from pixel enlargement: it can make captured colors more vivid, but it cannot recover clipped highlights, colors the camera never recorded, or colors outside the output display gamut. Older snapshot files remain readable and are not rewritten.
 
 ## AI Zoom
 
-The optional CPU-only ONNX model receives a lightly restored **native-size** input, with no CLAHE or presharpening. Fixed-shape models use reflection padding or overlapping tile context instead of distorting crops. The adapter trims context, stitches the result, and resizes once only if the requested enlargement differs from the model's output. AI is separate from Original and CPU; inference failure leaves the CPU result available. AI output can change real edges and invent textures. The Vault stores it separately and includes the exact model SHA-256.
+The optional local ONNX model receives a lightly restored **native-size** input, with no CLAHE or presharpening. Fixed-shape models use reflection padding or overlapping tile context instead of distorting crops. The adapter trims context, stitches the result, and resizes once only if the requested enlargement differs from the model's output. The same color recipe is then applied. AI stays separate from Original and Enhanced; inference failure leaves Enhanced available. AI output can change real edges and invent textures. The Vault stores it separately and includes the exact model SHA-256.
 
 ## Measurement
 
-From the source checkout:
+### Enhanced v2
+
+On Linux with a Core i3-1215U and Intel UHD Graphics, processing 60 warm 1280×720 frames from a 30 fps moving test clip took **70.7/90.7 ms median/p95** on CPU and **18.4/20.4 ms** with OpenCL. In separate five-second application runs, the backend processed about 30 fps. A loopback client received **29.6 distinct frames/s** without recording and **29.0** during Enhanced recording, with p95 age from decoded capture to client of **58 ms** and **63 ms**. This age excludes camera and display latency. The 25 fps H.264 recording wrote 139 frames with no repeated samples. The CPU-only route does not meet the 30 fps target on this host.
+
+The color fixture covers 180 muted hues at one intensity; the initial release criterion is at least 25% more CIE Lab chroma at every sampled hue. The neutral ramp retains the endpoints and channel equality. A seeded flat-field test checks noise before grading, edge contrast and moving-patch trails; luminance standard deviation falls about **61%** without needing a temporal sample. These fixtures do not cover every scene or motion pattern. macOS and a live iPhone RTSP feed still need hardware validation.
+
+### Reference pipeline
+
+The numbers below describe the previous reference pipeline, not `enhanced-v2`. To run the reference restoration benchmark from the source checkout:
 
 ```sh
 uv run --no-project --python 3.12 --with-requirements specs/requirements.txt \

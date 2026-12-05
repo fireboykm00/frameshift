@@ -29,6 +29,12 @@ def test_blank_start_and_browser_lifecycle(tmp_path, monkeypatch):
         assert health['filters'] == presets['natural']
         assert client.patch('/api/filters', json={'preset': 'low-light'}).json()['filters'] == presets['low-light']
         assert client.patch('/api/filters', json={'preset': 'natural'}).json()['filters'] == health['filters']
+        response = client.patch('/api/filters', json={'filters': {'exposure': .65, 'greenSaturation': 78}})
+        assert response.json()['filters']['greenSaturation'] == 78
+        assert client.get('/api/filters').json()['filters']['exposure'] == .65
+        for invalid in ({'exposure': 3}, {'temperature': True}, {'blueHue': -101}, {'turquoiseHue': 0}):
+            assert client.patch('/api/filters', json={'filters': invalid}).status_code == 400
+        assert client.patch('/api/filters', json={'preset': 'natural'}).json()['filters'] == health['filters']
         assert client.post('/api/sources/connect', json={'kind': 'synthetic'}).status_code == 400
         payload = cv2.imencode('.jpg', np.full((180, 320, 3), 61, np.uint8))[1].tobytes()
         headers = {'content-type': 'image/jpeg'}
@@ -153,23 +159,23 @@ def test_exact_browser_frames_and_documented_api(tmp_path, monkeypatch):
         assert comparison.content == decode('original_preview').tobytes() + decode('enhanced').tobytes()
         settings = {'token': pin.json()['token'], 'key': key, 'box': box, 'mode': 'single'}
         assert client.post('/api/zoom/enhance', json={**settings, 'studio': 'true'}).status_code == 400
-        second = client.post('/api/zoom/enhance', json={**settings, 'studio': True})
+        adjustment = client.patch('/api/filters', json={'filters': {'exposure': 1.5, 'tint': -60}}).json()
+        second = client.post('/api/zoom/enhance', json=settings)
         second_meta = json.loads(second.headers['x-frameshift'])
         assert second_meta['scale'] == 4 and second_meta['frame'] == key['frame'] and second_meta['processingMs'] >= 0
-        assert second_meta['studioPreset'] == main.STUDIO_PRESET and second.content.startswith(comparison.content)
-        studio_rgba = second.content[len(comparison.content):]
-        assert len(studio_rgba) == len(comparison.content) // 2 and studio_rgba != decode('enhanced').tobytes()
-        studio_saved = client.post('/api/snapshots/save', json={'resultId': second_meta['resultId']})
-        assert studio_saved.status_code == 201
-        studio_item = studio_saved.json()
-        studio_path = f'/api/vault/snapshots/{studio_item["id"]}'
-        assert studio_item['studioPreset'] == second_meta['studioPreset']
-        for name in ('raw_crop', 'original_preview', 'enhanced'):
-            assert client.get(f'{path}/{name}.png').content == client.get(f'{studio_path}/{name}.png').content
-        studio_download = client.get(f'{studio_path}/studio.png?download=1')
-        assert studio_download.headers['content-disposition'].startswith('attachment;')
-        bgr = cv2.imdecode(np.frombuffer(studio_download.content, np.uint8), cv2.IMREAD_COLOR)
-        assert cv2.cvtColor(bgr, cv2.COLOR_BGR2RGBA).tobytes() == studio_rgba
+        assert second_meta['adjustmentRevision'] == adjustment['revision']
+        assert second_meta['pipelineVersion'] == 'enhanced-v2'
+        split = len(comparison.content) // 2
+        assert len(second.content) == len(comparison.content) and second.content[:split] == comparison.content[:split]
+        assert second.content[split:] != comparison.content[split:]
+        updated = client.post('/api/snapshots/save', json={'resultId': second_meta['resultId']})
+        assert updated.status_code == 201 and updated.json()['filters'] == adjustment['filters']
+        updated_path = f'/api/vault/snapshots/{updated.json()["id"]}'
+        download = client.get(f'{updated_path}/enhanced.png?download=1')
+        assert download.headers['content-disposition'].startswith('attachment;')
+        bgr = cv2.imdecode(np.frombuffer(download.content, np.uint8), cv2.IMREAD_COLOR)
+        assert cv2.cvtColor(bgr, cv2.COLOR_BGR2RGBA).tobytes() == second.content[split:]
+        assert client.get(f'{updated_path}/studio.png').status_code == 404
         raw_download = client.get(f'{path}/raw_crop.png?download=1')
         assert raw_download.headers['content-disposition'].startswith('attachment;')
         scaled = client.post('/api/zoom/enhance', json={'x':.1, 'y':.2, 'w':.15, 'h':.1, 'scale':2, 'mode':'mfsr', 'frames_to_fuse':3})
@@ -179,7 +185,7 @@ def test_exact_browser_frames_and_documented_api(tmp_path, monkeypatch):
             assert socket.receive_json()['source_type'] == 'synthetic'
         assert client.post('/api/zoom/enhance', json={'token':str(uuid4()),'key':key,'box':box}).status_code == 409
     with TestClient(main.app, base_url=origin) as client:
-        assert {row['id'] for row in client.get('/api/vault').json()['snapshots']} == {item['id'], studio_item['id']}
+        assert {row['id'] for row in client.get('/api/vault').json()['snapshots']} == {item['id'], updated.json()['id']}
         assert client.delete(path).status_code == 204
         assert client.get(f'{path}/enhanced.png').status_code == 404
 
@@ -219,6 +225,6 @@ def test_real_optional_ai_zoom(tmp_path, monkeypatch):
         assert saved.status_code == 201 and saved.json()['aiUsed'] is True and saved.json()['scale'] == 3
         item = saved.json()
         assert item['aiAsset'] is True and len(item['modelSha256']) == 64
-        assert result.json()['cpu_crop_b64'] != result.json()['enhanced_crop_b64']
+        assert result.json()['ai_crop_b64'] != result.json()['enhanced_crop_b64']
         for name in ('raw_crop.png', 'original_preview.png', 'enhanced.png', 'ai.png'):
             assert client.get(f'/api/vault/snapshots/{item["id"]}/{name}').status_code == 200
